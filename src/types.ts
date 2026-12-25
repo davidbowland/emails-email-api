@@ -209,9 +209,16 @@ export interface SpamEmailImpactResult {
   matches: boolean[]
 }
 
+// A setting to try on recent Inbox mail. The values are those a suggestion of the same kind carries.
+export type SpamImpactChange =
+  | { kind: 'blockSuspiciousSenders'; value: 'on' }
+  | { kind: 'raiseSensitivity'; value: 'medium' | 'high' }
+  | { kind: 'removeTrustedSender'; value: string }
+
 export interface SpamImpactRequest {
+  changes?: SpamImpactChange[] // 1 to 12, when present
   excludeEmailId?: string // an email to leave out, such as the one just moved to Spam
-  phrases: string[]
+  phrases: string[] // empty only when changes is present
 }
 
 export interface SpamImpactEmail {
@@ -231,12 +238,21 @@ export interface SpamPhraseImpact {
   spam: SpamFolderImpact
 }
 
+// checked + unknown is the number of Inbox emails considered: the newest 100, or fewer when there are fewer.
+export type SpamChangeImpact = SpamImpactChange & {
+  checked: number // emails with an answer
+  inbox: SpamFolderImpact // the emails this change would have sent to Spam
+  unknown: number // emails with no recorded result, or whose text was needed and could not be read
+}
+
 export interface SpamCheckedCount {
   checked: number // emails read successfully in time
   total: number // emails in the folder, not counting excludeEmailId or an email whose raw file is missing
 }
 
 export interface SpamImpactResponse {
+  changes?: SpamChangeImpact[] // one per requested change, same order; absent when none was requested
+  // checked and inboxIncomplete describe the phrase check only.
   checked: { inbox: SpamCheckedCount; spam: SpamCheckedCount }
   // true when a read failed or the deadline cut reads short, so inbox.checked < the smaller of inbox.total and 100.
   // An email whose raw file is missing has nothing to check, so it is left out of total and never sets this.

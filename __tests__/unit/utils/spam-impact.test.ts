@@ -501,6 +501,53 @@ describe('spam-impact', () => {
       expect(parsed).toEqual({ excludeEmailId: 'e'.repeat(256), phrases: [phrase, phrase] })
     })
 
+    const raise = { kind: 'raiseSensitivity', value: 'high' }
+
+    it('should accept every kind of change, without phrases, and keep only the known fields', () => {
+      const changes = [
+        raise,
+        { kind: 'raiseSensitivity', value: 'medium' },
+        { kind: 'blockSuspiciousSenders', value: 'on' },
+        { kind: 'removeTrustedSender', value: 's'.repeat(100) },
+      ]
+      const body = JSON.stringify({ changes: changes.map((change) => ({ ...change, extra: 1 })), phrases: [] })
+
+      expect(parseImpactRequest(body)).toEqual({ changes, phrases: [] })
+    })
+
+    it('should accept 12 changes beside phrases', () => {
+      const request = { changes: Array(12).fill(raise), phrases: [phrase] }
+
+      expect(parseImpactRequest(JSON.stringify(request))).toEqual(request)
+    })
+
+    it.each([
+      ['null', null],
+      ['not an array', raise],
+      ['an empty array', []],
+      ['13 entries', Array(13).fill(raise)],
+      ['an entry that is not an object', ['private@example.com']],
+      ['a null entry', [null]],
+      ['an unknown kind', [{ kind: 'addTrustedSender', value: 'private@example.com' }]],
+      ['a kind named like an object member', [{ kind: 'constructor', value: 'private@example.com' }]],
+      ['a level that loosens the filter', [{ kind: 'raiseSensitivity', value: 'low' }]],
+      ['a rule value other than on', [{ kind: 'blockSuspiciousSenders', value: 'private@example.com' }]],
+      ['an empty trusted sender', [{ kind: 'removeTrustedSender', value: '' }]],
+      ['an overlong trusted sender', [{ kind: 'removeTrustedSender', value: `private@${'e'.repeat(100)}` }]],
+      ['a trusted sender that is not a string', [{ kind: 'removeTrustedSender', value: ['private@example.com'] }]],
+    ])('should reject changes that are %s, quoting nothing', (_, changes) => {
+      const parse = () => parseImpactRequest(JSON.stringify({ changes, phrases: [phrase] }))
+
+      expect(parse).toThrow(/^changes /)
+      expect(parse).not.toThrow(/private|constructor|addTrustedSender|low/)
+    })
+
+    it('should still require phrases to be a list when there are changes', () => {
+      expect(() => parseImpactRequest(JSON.stringify({ changes: [raise] }))).toThrow(
+        'phrases must be an array of strings',
+      )
+    })
+
     it('should leave out excludeEmailId when absent', () => {
       expect(parseImpactRequest(JSON.stringify({ phrases: [phrase] }))).toEqual({ phrases: [phrase] })
     })

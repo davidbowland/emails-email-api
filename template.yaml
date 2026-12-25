@@ -1172,10 +1172,13 @@ Resources:
       Architectures:
         - x86_64
       MemorySize: 1024
-      Description: emails-email-api check block phrases against recent received emails
+      Description: emails-email-api check block phrases and filter settings against recent received emails
       # No Bedrock permission, and none may be added: mail read here must never reach a model.
       Policies:
         - AWSLambdaBasicExecutionRole
+        # The account's current spam filter, read only when a request checks settings.
+        - DynamoDBReadPolicy:
+            TableName: !Ref AccountTable
         - DynamoDBReadPolicy:
             TableName: !Ref ReceivedTable
         # Received emails only: GetObject on nothing outside received/.
@@ -1197,6 +1200,7 @@ Resources:
                 - Bucket: !FindInMap [EnvironmentMap, !Ref Environment, bucket]
       Environment:
         Variables:
+          DYNAMODB_ACCOUNTS_TABLE_NAME: !Ref AccountTable
           DYNAMODB_RECEIVED_TABLE_NAME: !Ref ReceivedTable
           EMAIL_BUCKET: !FindInMap [EnvironmentMap, !Ref Environment, bucket]
       Events:
