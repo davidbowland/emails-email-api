@@ -1,0 +1,120 @@
+import { toWords } from './phrase-matching'
+
+// Footer wording that bulk mail carries whether or not it is spam, so a block phrase taken from it would catch wanted
+// newsletters and lists. These patterns only ever remove text or drop a phrase; none is ever suggested. English only.
+
+// ReDoS guard: every pattern has bounded quantifiers only, and every search around a match looks at a bounded window, so
+// time stays linear in the text (callers cap it at 64 KB).
+
+// HTML tags become spaces and plain text wraps, so any short run of whitespace may stand between two words.
+const toPattern = (source: string): RegExp => new RegExp(source.replaceAll(' ', '\\s{1,8}'), 'giu')
+
+const MAIL = '(?:e-?mails?|messages?|newsletters?|mailings?)'
+
+// Wording found only in a footer. The text around these is footer too: see stripBulkFooter.
+const STRONG_PATTERNS = [
+  'un[-\\s]?subscrib',
+  '\\bmailing[-\\s]list',
+  `\\breceiv(?:ed|ing) (?:this|these) ${MAIL} (?:because|as|since)\\b`,
+  '\\byou are (?:currently )?subscribed to\\b',
+  `\\bth(?:is|ese) ${MAIL} (?:was|were) (?:sent|mailed|delivered) to\\b`,
+  "\\b(?:no longer|don['’]?t|do not) (?:wish|want) to (?:receive|get|hear)\\b",
+  `\\bstop receiving (?:these |this |our |all |any |such )?(?:${MAIL}|updates|notifications)\\b`,
+  '\\bgoogle groups\\b',
+  '\\bgroups\\.google\\.com\\b',
+  '\\bto view this discussion\\b',
+  '\\b(?:e-?mail|subscription|communication|notification|mailing)s? (?:preferences?|settings)\\b',
+  '\\b(?:manage|update|change|edit) (?:your |my )?(?:preferences|subscriptions?)\\b',
+  '\\ball rights reserved\\b',
+  '(?:©|\\(c\\)|\\bcopyright\\b)\\s{0,8}(?:©|\\(c\\))?\\s{0,8}(?:19|20)\\d\\d\\b',
+  '\\badd us to your (?:address book|contacts|safe senders?)\\b',
+].map(toPattern)
+
+// Wording that also appears at the top of a message or in a pitch, so only its own sentence is footer
+const WEAK_PATTERNS = [
+  `\\b(?:view|read|see|open) (?:(?:this|the|it) )?(?:${MAIL} )?(?:in|with) (?:a |your |the )?(?:web )?browser\\b`,
+  `\\b(?:view|read|see|open) (?:(?:this |the )?${MAIL}|it) online\\b`,
+  '\\bview online\\b',
+  '\\bprivacy (?:policy|notice|statement)\\b',
+  '\\bopt(?:ing|ed)?[-\\s]{1,8}out\\b',
+].map(toPattern)
+
+// How much text near a strong match is footer too: between two of them, and after the last (an address, a company name)
+const MAX_FOOTER_GAP = 300
+// A sentence longer than this on either side of a match is cut at the nearest word
+const MAX_SENTENCE_REACH = 300
+const MAX_WORD_REACH = 100
+// HTML tags become spaces, so two or more in a row usually mean a new block
+const SENTENCE_BREAK = /[.!?]["'”’)\]]{0,2}(?=\s)|\n|\s{2,8}/gu
+const WHITESPACE = /\s/u
+
+interface Range {
+  end: number
+  start: number
+}
+
+const findRanges = (patterns: RegExp[], text: string): Range[] =>
+  patterns
+    .flatMap((pattern) => Array.from(text.matchAll(pattern)))
+    .map(({ 0: match, index }) => ({ end: index + match.length, start: index }))
+    .sort((a, b) => a.start - b.start)
+
+// The nearest whitespace at or after `from`, so a cut never leaves half a word; `from` itself when there is none near
+const endOfWord = (text: string, from: number): number => {
+  const offset = text.slice(from, from + MAX_WORD_REACH).search(WHITESPACE)
+  return offset === -1 ? Math.min(from + MAX_WORD_REACH, text.length) : from + offset
+}
+
+const sentenceStart = (text: string, index: number): number => {
+  const windowStart = Math.max(0, index - MAX_SENTENCE_REACH)
+  const lastBreak = Array.from(text.slice(windowStart, index).matchAll(SENTENCE_BREAK)).at(-1)
+  if (lastBreak) {
+    return windowStart + lastBreak.index + lastBreak[0].length
+  }
+  return windowStart === 0 ? 0 : Math.min(endOfWord(text, windowStart), index)
+}
+
+const sentenceEnd = (text: string, index: number): number => {
+  const reach = text.slice(index, index + MAX_SENTENCE_REACH)
+  const [nextBreak] = Array.from(reach.matchAll(SENTENCE_BREAK))
+  return nextBreak ? index + nextBreak.index + nextBreak[0].length : endOfWord(text, index + reach.length)
+}
+
+const toSentence = (text: string, { end, start }: Range): Range => ({
+  end: sentenceEnd(text, end),
+  start: sentenceStart(text, start),
+})
+
+// A strong match also covers the gap to the next one when it is short; the last one covers what follows it.
+const toFooterRange = (text: string, range: Range, next: Range | undefined): Range => {
+  const sentence = toSentence(text, range)
+  if (next === undefined) {
+    return { ...sentence, end: Math.max(sentence.end, endOfWord(text, range.end + MAX_FOOTER_GAP)) }
+  }
+  return next.start - range.end <= MAX_FOOTER_GAP ? { ...sentence, end: Math.max(sentence.end, next.start) } : sentence
+}
+
+// Removes bulk-mail footer text. Give it text that still has its line breaks. Each removed part leaves a line break, so
+// the words on either side do not run together.
+export const stripBulkFooter = (text: string): string => {
+  const strong = findRanges(STRONG_PATTERNS, text)
+  const ranges = [
+    ...strong.map((range, index) => toFooterRange(text, range, strong[index + 1])),
+    ...findRanges(WEAK_PATTERNS, text).map((range) => toSentence(text, range)),
+  ].sort((a, b) => a.start - b.start)
+  const kept: string[] = []
+  let position = 0
+  for (const { end, start } of ranges) {
+    if (start > position) {
+      kept.push(text.slice(position, start))
+    }
+    position = Math.max(position, end)
+  }
+  return [...kept, text.slice(position)].join('\n')
+}
+
+// Also checked as the filter reads it, so punctuation or unusual characters do not hide footer wording.
+export const mentionsBulkFooter = (phrase: string): boolean =>
+  [phrase, toWords(phrase).join(' ')].some((form) =>
+    [...STRONG_PATTERNS, ...WEAK_PATTERNS].some((pattern) => form.search(pattern) !== -1),
+  )
