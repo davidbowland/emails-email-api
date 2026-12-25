@@ -19,6 +19,7 @@ import {
   SpamSensitivity,
   StringObject,
 } from '../types'
+import { parseSpamResult } from './spam-result'
 
 /* Spam filter */
 
@@ -231,6 +232,12 @@ export const convertOutboundToEmail = (outbound: EmailOutbound): Email => ({
 
 const EMAIL_FOLDERS: EmailFolder[] = ['inbox', 'spam']
 
+// A malformed result is left out rather than refused: a 400 here would lose the mail.
+const formatSpamResult = (email: Email): Pick<Email, 'spamResult'> => {
+  const spamResult = parseSpamResult(email.spamResult)
+  return spamResult === undefined ? {} : { spamResult }
+}
+
 export const formatEmail = (email: Email): Email => {
   if (email.folder !== undefined && !EMAIL_FOLDERS.includes(email.folder)) {
     throw new Error(`folder must be one of ${EMAIL_FOLDERS.join(', ')}, when present`)
@@ -275,6 +282,7 @@ export const formatEmail = (email: Email): Email => {
     cc: email.cc,
     folder: email.folder,
     from: email.from,
+    ...formatSpamResult(email),
     subject: email.subject,
     timestamp: email.timestamp ?? new Date().getTime(),
     to: email.to,

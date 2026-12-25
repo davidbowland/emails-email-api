@@ -462,6 +462,22 @@ describe('events', () => {
         })
       })
 
+      it('should keep a valid spamResult', () => {
+        const spamResult = { ruleIds: ['dmarc-fail'], score: 2, verifiedSenders: ['bounce@example.com'] }
+
+        expect(formatEmail({ ...email, spamResult }).spamResult).toEqual(spamResult)
+      })
+
+      it.each([undefined, null, 'spam', { ruleIds: 'x', score: 2, verifiedSenders: [] }])(
+        'should store an email with an absent or malformed spamResult as before - %p',
+        (spamResult) => {
+          const formattedEmail = formatEmail({ ...email, spamResult } as unknown as Email)
+
+          expect(formattedEmail).not.toHaveProperty('spamResult')
+          expect(JSON.stringify(formattedEmail)).toEqual(JSON.stringify(formatEmail(email)))
+        },
+      )
+
       it.each(['inbox', 'spam'])('should keep folder - %s', (folder) => {
         const formattedEmail = formatEmail({ ...email, folder } as Email)
 

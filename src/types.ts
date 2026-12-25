@@ -75,6 +75,15 @@ export interface EmailAttachment {
 
 export type EmailFolder = 'inbox' | 'spam'
 
+// Why a message was filed where it was, recorded by emails-inbound-service when it arrived. Nothing the sender writes
+// can set it: only the API-key PUT stores it, and PATCH cannot change it.
+export interface SpamResult {
+  ruleIds: string[] // ids of the content signals that fired, recorded even for trusted mail
+  score: number // their weighted total
+  sesFail?: true // SES failed the message for spam or a virus
+  verifiedSenders: string[] // sender addresses that SPF or DMARC verified; never logged
+}
+
 export interface Email {
   attachments?: EmailAttachment[]
   bcc?: string[]
@@ -83,6 +92,8 @@ export interface Email {
   // Absent on every email stored before the spam filter existed; absent reads as 'inbox'.
   folder?: EmailFolder
   from: string
+  // Absent on every email stored before results were recorded.
+  spamResult?: SpamResult
   subject: string
   timestamp: number
   to: string[]
