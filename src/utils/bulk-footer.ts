@@ -9,7 +9,7 @@ import { toWords } from './phrase-matching'
 // HTML tags become spaces and plain text wraps, so any short run of whitespace may stand between two words.
 const toPattern = (source: string): RegExp => new RegExp(source.replaceAll(' ', '\\s{1,8}'), 'giu')
 
-const MAIL = '(?:e-?mails?|messages?|newsletters?|mailings?)'
+const MAIL = '(?:(?:e-?)?mails?|messages?|newsletters?|mailings?)'
 
 // Wording found only in a footer. The text around these is footer too: see stripBulkFooter.
 const STRONG_PATTERNS = [
@@ -31,6 +31,16 @@ const STRONG_PATTERNS = [
 
 // Wording that also appears at the top of a message or in a pitch, so only its own sentence is footer
 const WEAK_PATTERNS = [
+  `\\bremov(?:e|ed|al) (?:(?:me|us|you|yourself|(?:my|your) (?:name|address|e-?mail(?: address)?)) )?from (?:(?:all|any|further|future|my|our|the|these|this|your) ){0,3}(?:${MAIL}|(?:e-?mail |contact |mail )?lists?|group|database)\\b`,
+  '\\b(?:ask|like|prefer|request|want|wish) to be removed\\b',
+  '\\bleav(?:e|ing) (?:the|this|our) (?:group|list)\\b',
+  '\\bsubscribed (?:as|at|to|with)\\b',
+  '\\b(?:contact|distribution|e-?mail|mail) list\\b',
+  `\\breceiv(?:ed|ing) (?:this|these) ${MAIL}\\b`,
+  '\\bbecause you (?:have |are |were )?(?:an? (?:customer|member|subscriber)|opted|registered|signed up|subscribed)\\b',
+  '\\bstop receiving\\b',
+  `\\b(?:change|edit|manage|turn off|update) (?:my |your )?(?:${MAIL} )?(?:alerts|notifications?)\\b`,
+  '\\breply (?:with )?["“‘]?(?:remove|stop)\\b',
   `\\b(?:stop|get|getting|want|receive|receiving) (?:these|our|such|any|future|further|more) ${MAIL}\\b`,
   `\\bth(?:is|ese) ${MAIL} (?:was|were) (?:sent|mailed|delivered) to\\b`,
   '\\b(?:e-?mail|subscription|communication|notification|mailing)s? settings\\b',
@@ -39,7 +49,7 @@ const WEAK_PATTERNS = [
   `\\b(?:view|read|see|open) (?:(?:this |the )?${MAIL}|it) online\\b`,
   '\\bview online\\b',
   '\\bprivacy (?:policy|notice|statement)\\b',
-  '\\bopt(?:ing|ed)?[-\\s]{1,8}out\\b',
+  '\\bopt(?:ing|ed)?[-\\s]{1,8}(?:in|out)\\b',
 ].map(toPattern)
 
 // How much text near a strong match is footer too: between two of them, and after the last (an address, a company name)

@@ -66,6 +66,22 @@ For more options, visit https://groups.google.com/d/optout.`,
       expect(stripBulkFooter(` ${pitch}   ${footer} `)).toContain(pitch)
     })
 
+    it.each([
+      'To be removed from our list, click here.',
+      'If you wish to be removed from future mailings, reply REMOVE.',
+      'Click here to remove yourself from this list.',
+      'You are receiving this email at owner@example.net because you opted in.',
+      'Click here to stop receiving mail from us.',
+      'To leave this group, visit the link below.',
+      'You are subscribed as owner@example.net.',
+      'You are on our email list.',
+      'Manage email notifications.',
+      'We sent this because you are a member.',
+    ])('should remove an ordinary footer line - %p', (footer) => {
+      expect(words(stripBulkFooter(`${pitch} ${footer}`))).toEqual(pitch)
+      expect(mentionsBulkFooter(footer)).toBe(true)
+    })
+
     it('should keep a pitch without a full stop that sits in its own block before a link', () => {
       expect(words(stripBulkFooter(' Custom cedar gazebos at half price  Unsubscribe '))).toEqual(
         'Custom cedar gazebos at half price',
@@ -170,6 +186,9 @@ For more options, visit https://groups.google.com/d/optout.`,
       'subscribe to our service',
       'get our service',
       'email marketing',
+      'remove bad reviews from your site',
+      'top of the list',
+      'leave this market',
       'app development',
       'browser extension',
       'read online reviews',
