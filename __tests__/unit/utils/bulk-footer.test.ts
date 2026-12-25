@@ -77,9 +77,20 @@ For more options, visit https://groups.google.com/d/optout.`,
       'You are on our email list.',
       'Manage email notifications.',
       'We sent this because you are a member.',
+      'If you are having trouble viewing this email, click here.',
+      'View this email as a web page.',
+      'See the web version.',
+      'Ask to be taken off our list.',
+      'Add news@example.com to your address book.',
     ])('should remove an ordinary footer line - %p', (footer) => {
       expect(words(stripBulkFooter(`${pitch} ${footer}`))).toEqual(pitch)
       expect(mentionsBulkFooter(footer)).toBe(true)
+    })
+
+    it('should remove a footer question and the link that follows it', () => {
+      const text = `Having trouble viewing this email?  View it in your browser  ${pitch}`
+
+      expect(words(stripBulkFooter(text))).toEqual(pitch)
     })
 
     it('should keep a pitch without a full stop that sits in its own block before a link', () => {
@@ -90,6 +101,8 @@ For more options, visit https://groups.google.com/d/optout.`,
 
     it.each([
       ['Your email settings are out of date.', 'Verify your password at the portal.'],
+      ['You are receiving this message because your mailbox is full.', 'Verify your password today.'],
+      ['Update your subscription now.', 'Confirm your card at our portal.'],
       ['Copyright 2026 notice.', 'Your site infringes our images, so pay the settlement.'],
       ['This email was sent to owner@example.net.', 'Your parcel is held until you pay a fee.'],
     ])('should keep the scam that follows %p', (opening, scam) => {

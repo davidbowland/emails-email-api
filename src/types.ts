@@ -187,6 +187,7 @@ export type SpamExplanationOutcome = 'belowThreshold' | 'trusted' | 'caughtNow'
 
 export interface SpamExplanation {
   outcome: SpamExplanationOutcome
+  removalIsEnough?: boolean // only when trusted: whether the filter would catch it with its trusted entries removed
   sensitivity: SpamSensitivity
   signals: string[] // SpamResult.ruleIds, after 'ses-fail' when SES failed the message
 }

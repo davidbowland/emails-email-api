@@ -1351,10 +1351,19 @@ describe('spam-suggestions', () => {
       })
     })
 
-    test('expect trusted when a current trusted sender covers a verified address', () => {
+    test.each([
+      ['enough', makeAssessment({ score: 5, verifiedSenders }), true],
+      ['enough with a current phrase', makeAssessment({ verifiedSenders }, true), true],
+      ['not enough', makeAssessment({ score: 4, verifiedSenders }), false],
+    ])('expect trusted for a verified trusted sender, and removing them %s', (_, assessment, removalIsEnough) => {
       const { spamFilter } = withFilter({ trustedSenders: ['example.com'] })
 
-      expect(explainSpamResult(spamFilter, makeAssessment({ score: 9, verifiedSenders })).outcome).toEqual('trusted')
+      expect(explainSpamResult(spamFilter, assessment)).toEqual({
+        outcome: 'trusted',
+        removalIsEnough,
+        sensitivity: 'medium',
+        signals: assessment.result.ruleIds,
+      })
     })
 
     test.each([

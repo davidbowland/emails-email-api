@@ -426,11 +426,25 @@ const toOutcome = (spamFilter: SpamFilter, { matchesBlockPhrase, result }: SpamA
   return getMatchingTrustedSenders(result, spamFilter).length > 0 ? 'trusted' : 'belowThreshold'
 }
 
-export const explainSpamResult = (spamFilter: SpamFilter, assessment: SpamAssessment): SpamExplanation => ({
-  outcome: toOutcome(spamFilter, assessment),
-  sensitivity: spamFilter.sensitivity,
-  signals: [...(assessment.result.sesFail ? ['ses-fail'] : []), ...assessment.result.ruleIds],
-})
+// Trusted senders are checked before everything but an SES failure, so while one matches, no other change can catch the
+// message. Every other change is therefore judged as if the matching entries were gone.
+const withoutMatchingTrustedSenders = (spamFilter: SpamFilter, { result }: SpamAssessment): SpamFilter => {
+  const matching = getMatchingTrustedSenders(result, spamFilter)
+  return { ...spamFilter, trustedSenders: spamFilter.trustedSenders.filter((entry) => !matching.includes(entry)) }
+}
+
+const isCaughtOnceUntrusted = (spamFilter: SpamFilter, assessment: SpamAssessment): boolean =>
+  wouldGoToSpam(assessment.result, withoutMatchingTrustedSenders(spamFilter, assessment), assessment.matchesBlockPhrase)
+
+export const explainSpamResult = (spamFilter: SpamFilter, assessment: SpamAssessment): SpamExplanation => {
+  const outcome = toOutcome(spamFilter, assessment)
+  return {
+    outcome,
+    ...(outcome === 'trusted' ? { removalIsEnough: isCaughtOnceUntrusted(spamFilter, assessment) } : {}),
+    sensitivity: spamFilter.sensitivity,
+    signals: [...(assessment.result.sesFail ? ['ses-fail'] : []), ...assessment.result.ruleIds],
+  }
+}
 
 /* Validation */
 
@@ -622,16 +636,6 @@ const toServerCandidate = (kind: SpamSuggestionKind, level: SpamSuggestionLevel,
   reason: FIXED_REASONS[kind],
   value,
 })
-
-// Trusted senders are checked before everything but an SES failure, so while one matches, no other change can catch the
-// message. Every other change is therefore judged as if the matching entries were gone.
-const withoutMatchingTrustedSenders = (spamFilter: SpamFilter, { result }: SpamAssessment): SpamFilter => {
-  const matching = getMatchingTrustedSenders(result, spamFilter)
-  return { ...spamFilter, trustedSenders: spamFilter.trustedSenders.filter((entry) => !matching.includes(entry)) }
-}
-
-const isCaughtOnceUntrusted = (spamFilter: SpamFilter, assessment: SpamAssessment): boolean =>
-  wouldGoToSpam(assessment.result, withoutMatchingTrustedSenders(spamFilter, assessment), assessment.matchesBlockPhrase)
 
 // The settings that would have helped catch this message, decided from the recorded result and never by the model.
 const getServerCandidates = (spamFilter: SpamFilter, assessment: SpamAssessment): Candidate[] => {
