@@ -57,7 +57,7 @@ describe('parser', () => {
     it.each([
       ['images/logo@example.com', '7ee8919ef96b96265ab78da95431e160645406a981b51c37681f7cb3b06ac607'],
       ['', '335a8335831f08e391d3a1d38a3167c9'],
-    ])('should list an id that can be downloaded when cid is "%s"', (cid, id) => {
+    ])('should replace an unsafe or empty cid in the attachment id - "%s"', (cid, id) => {
       const [attachment] = parsedContents.attachments
       const tempContents = { ...parsedContents, attachments: [{ ...attachment, cid }] } as unknown as ParsedMail
       const result = convertParsedContentsToEmail(emailId, tempContents)
