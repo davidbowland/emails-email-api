@@ -1,9 +1,9 @@
 import { SpamFilter, SpamResult, SpamSensitivity } from '../types'
 import { matchesSenderRule } from './sender-rules'
 
-// isCaughtBySettings and what it uses are an identical copy of the settings decision in emails-inbound-service's src/utils/spam-score.ts, so an answer
-// here is what the spam filter would do. Change both copies together: the settingsDecisions cases in
-// __tests__/unit/spam-body-vectors.json are pinned by SHA-256 in each repo's tests.
+// isCaughtBySettings and what it uses are an identical copy of the settings decision in emails-inbound-service's
+// src/utils/spam-score.ts, so an answer here is what the spam filter would do. Change both copies together: the
+// settingsDecisions cases in __tests__/unit/spam-body-vectors.json are pinned by SHA-256 in each repo's tests.
 
 export const SENSITIVITY_THRESHOLDS: Record<SpamSensitivity, number> = { high: 3, low: 8, medium: 5 }
 

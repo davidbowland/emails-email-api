@@ -48,7 +48,8 @@ interface PhraseWords {
   requested: string[][]
 }
 
-// matched: read and matched against every requested phrase, and against the current ones as a whole. missing: the raw file does not exist, so there is nothing to check.
+// matched: read and matched against every requested phrase, and against the current ones as a whole.
+// missing: the raw file does not exist, so there is nothing to check.
 // failed: anything else went wrong; errorName is safe to log (see toLoggableErrorName).
 type ReadOutcome =
   | { email: EmailBatch; matches: boolean[]; matchesCurrentPhrase: boolean; status: 'matched' }
@@ -74,8 +75,8 @@ const parseRequest = (
   }
 }
 
-// One read answers for both sets of phrases. Only the booleans are kept; the parsed email is dropped as soon as it has been matched. A missing raw
-// file, a failed read or a failed parse is an outcome, never an exception.
+// One read answers for both sets of phrases. Only the booleans are kept; the parsed email is dropped as soon as it has
+// been matched. A missing raw file, a failed read or a failed parse is an outcome, never an exception.
 const readEmail = async (
   accountId: string,
   email: EmailBatch,
@@ -147,7 +148,6 @@ const checkImpact = async (
   const { readOrder, totals } = selectEmailsToCheck(emails, request.excludeEmailId)
 
   const inbox = readOrder.filter((email) => getEmailFolder(email) === 'inbox')
-
   const phraseWords = { current: (spamFilter?.blockPhrases ?? []).map(toWords), requested: phrases.map(toWords) }
   // The phrase check reads every email. Without one, only an email whose text decides an answer is read.
   const hasPhrases = phrases.length > 0

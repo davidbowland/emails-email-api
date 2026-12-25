@@ -206,8 +206,8 @@ export const toSuggestionEmail = (parsed: ParsedMail): SuggestionEmail => {
 // It must also match the raw text, capped only as the inbound filter caps it, for two reasons. toWords normalizes
 // (NFKC) before deleting format characters and sanitizing deletes first, so the two can differ. And compacting drops
 // encoded tokens, which can make two words adjacent that are not adjacent in the email. A phrase matching both
-// matches the raw email in the filter too. Removing footers can join words in the same way. The raw text is not cut at 12,000 characters, because compacting lets the
-// model's text reach past that point.
+// matches the raw email in the filter too. Removing footers can join words in the same way. The raw text is not cut at
+// 12,000 characters, because compacting lets the model's text reach past that point.
 const toModelFields = (
   email: SuggestionEmail,
 ): Pick<SuggestionEmail, 'from' | 'rawSubject' | 'rawText' | 'replyTo' | 'subject' | 'text'> => ({
@@ -468,7 +468,8 @@ const REASON_PATTERNS = [
 
 const FIXED_REASONS: Record<SpamSuggestionKind, string> = {
   addBlockPhrase: 'This phrase appears in the email you moved to Spam.',
-  blockSuspiciousSenders: "The sender's name and address don't match, and we couldn't confirm who sent this email.",
+  blockSuspiciousSenders:
+    "Replies go to an address that doesn't match the sender's name, and we couldn't confirm who sent this.",
   raiseSensitivity: 'A higher setting catches more mail like this.',
   removeTrustedSender: "This email's sender is on your trusted list.",
 }
