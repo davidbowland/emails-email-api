@@ -8,8 +8,8 @@ import { APIGatewayProxyEventV2, SpamFilter, SpamResult } from '@types'
 import * as events from '@utils/events'
 import { log, logError, logWarn } from '@utils/logging'
 
-// Raw messages through the real parser, unlike post-spam-suggestions.test.ts: what matters here is what a sender can put
-// in a message and what of it reaches the model, the response and the log.
+// Raw messages through the real parser, unlike post-spam-suggestions.test.ts: what matters here is what a sender can
+// put in a message and what of it reaches the model, the response and the log.
 jest.mock('@services/bedrock')
 jest.mock('@services/dynamodb')
 jest.mock('@services/s3')

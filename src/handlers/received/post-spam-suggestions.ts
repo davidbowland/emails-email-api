@@ -109,8 +109,6 @@ const logBedrockUnavailable = (accountId: string, emailId: string, error: unknow
 
 // Everything after the quota is counted. Never throws: every failure becomes a 500 or 503 result, so
 // the caller can refund the count.
-// The recorded result comes only from the email's record, which the sender cannot write to. The email's own headers and
-// text never count as a result, whatever they claim.
 const generateSuggestions = async (
   account: Account,
   record: Email,
@@ -124,6 +122,8 @@ const generateSuggestions = async (
     }
     const email = toSuggestionEmail(parsed)
 
+    // The recorded result comes only from the email's record, which the sender cannot write to. The email's own headers
+    // and text never count as a result, whatever they claim.
     const spamResult = parseSpamResult(record.spamResult)
     const assessment = spamResult && assessSpamResult(parsed, account.spamFilter, spamResult)
     const command = buildSuggestionRequest(account, email, assessment)

@@ -111,6 +111,7 @@ export const formatSpamFilter = (spamFilter: SpamFilter): SpamFilter => {
 // patch target, so its spamFilter is always present and is validated as part of the post-patch
 // account. On PUT, put-account.ts reads the stored item and passes its spamFilter through
 // extractAccountFromEvent; the default applies only when nothing is stored.
+//
 // The same goes for blockSuspiciousSenders alone: a spamFilter without it comes from a client that cannot express the
 // choice, so the stored one is kept, and only an explicit false turns it off. PATCH passes no stored spamFilter, so
 // removing the member there does turn it off.

@@ -177,7 +177,7 @@ describe('events', () => {
     describe('formatSpamFilter', () => {
       const spamFilter: SpamFilter = { blockPhrases: [], sensitivity: 'medium', trustedSenders: [] }
 
-      it('should serialize a spamFilter without blockSuspiciousSenders as before', () => {
+      it('should leave blockSuspiciousSenders out when the spamFilter lacks it', () => {
         expect(JSON.stringify(formatSpamFilter(spamFilter))).toEqual(
           '{"blockPhrases":[],"sensitivity":"medium","trustedSenders":[]}',
         )
@@ -200,6 +200,7 @@ describe('events', () => {
           )
         },
       )
+
       const hundredEntries = Array.from({ length: 100 }, (_, index) => `phrase ${index}`)
       const tooManyEntries = [...hundredEntries, 'one more']
 
@@ -523,7 +524,7 @@ describe('events', () => {
       })
 
       it.each([undefined, null, 'spam', { ruleIds: 'x', score: 2, verifiedSenders: [] }])(
-        'should store an email with an absent or malformed spamResult as before - %p',
+        'should leave out an absent or malformed spamResult - %p',
         (spamResult) => {
           const formattedEmail = formatEmail({ ...email, spamResult } as unknown as Email)
 

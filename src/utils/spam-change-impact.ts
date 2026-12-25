@@ -17,9 +17,9 @@ const withoutRemovedEntries = (spamFilter: SpamFilter, changes: SpamImpactChange
   ),
 })
 
-// The settings to compare for one change. A removal is judged against the current filter. Any other change is judged as if
-// the request's removals were already made: while a sender is trusted no other change can catch their mail, so each row
-// would show nothing for mail that the changes catch together.
+// The settings to compare for one change. A removal is judged against the current filter. Any other change is judged as
+// if the request's removals were already made: while a sender is trusted no other change can catch their mail, so each
+// row would show nothing for mail that the changes catch together.
 const getSettings = (
   spamFilter: SpamFilter,
   change: SpamImpactChange,

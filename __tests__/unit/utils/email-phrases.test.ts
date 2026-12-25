@@ -14,7 +14,7 @@ type VectorText = string | RepeatedText | (string | RepeatedText)[]
 
 type ParsedParts = Pick<ParsedMail, 'subject' | 'text' | 'html'>
 
-// A vector string is either literal or a repeated character, as in spam-body.test.ts
+// A vector string is literal, repeated text, or a list of both to join, as in spam-body.test.ts
 const resolveText = (value: VectorText | undefined): string | undefined =>
   Array.isArray(value)
     ? value.map(resolveText).join('')

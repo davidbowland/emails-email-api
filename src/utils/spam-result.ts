@@ -13,8 +13,8 @@ export const SUSPICIOUS_SENDER_SIGNS: string[] = ['display-name-mismatch', 'dmar
 const getThreshold = (sensitivity: unknown): number =>
   sensitivity === 'low' || sensitivity === 'high' ? SENSITIVITY_THRESHOLDS[sensitivity] : SENSITIVITY_THRESHOLDS.medium
 
-// The settings' part of the decision: the score reaches the sensitivity's threshold, or the owner's opt-in rule is on and
-// both suspicious-sender signs fired.
+// The settings' part of the decision: the score reaches the sensitivity's threshold, or the owner's opt-in rule is on
+// and both suspicious-sender signs fired.
 export const isCaughtBySettings = (
   { ruleIds, score }: { ruleIds: string[]; score: number },
   settings: SpamFilter | undefined,

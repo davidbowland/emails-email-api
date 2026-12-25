@@ -4,16 +4,16 @@ import type { ParsedMail } from '../types'
 // the same text the spam filter scores. Change both copies together: __tests__/unit/spam-body-vectors.json is an
 // identical copy in both repos, pinned by SHA-256 in each repo's tests.
 
-// ReDoS guard: every input is capped before any processing except HTML's linear long-markup pass, and every pattern below is fixed with bounded
-// quantifiers only.
+// ReDoS guard: every input is capped before any processing except HTML's linear long-markup pass, and every pattern
+// below is fixed with bounded quantifiers only.
 export const MAX_SCORED_TEXT_LENGTH = 65_536
-// The inbound filter (classifyEmail) matches only the first 1,024 characters of a subject. Not part of the inbound
-// copy of these helpers; it lives here so spam-impact.ts and spam-suggestions.ts share it without importing each other.
+// The inbound filter (classifyEmail) matches only the first 1,024 characters of a subject. Not part of the inbound copy
+// of these helpers; it lives here so email-phrases.ts and spam-suggestions.ts can share it.
 export const SUBJECT_MATCH_LENGTH = 1_024
 
 const HTML_TAG = /<[^<>]{0,2048}>/g
-// Long markup (see dropLongMarkup): a tag longer than HTML_TAG can match, such as an <img> holding an inlined image as a
-// data: URI, and a base64 payload left outside a matched tag by a ">" inside an attribute
+// Long markup (see dropLongMarkup): a tag longer than HTML_TAG can match, such as an <img> holding an inlined image as
+// a data: URI, and a base64 payload left outside a matched tag by a ">" inside an attribute
 const MAX_TAG_LENGTH = 2_048
 const MIN_BASE64_LENGTH = 1_024
 const LONG_MARKUP_START = /;base64,|<\/?[a-z][a-z0-9]{0,31}(?![a-z0-9])/gi
@@ -71,16 +71,16 @@ export const htmlToText = (html: string): string =>
 
 const isString = (value: unknown): value is string => typeof value === 'string'
 
-// The index of the first match at or after `from`, or the end of the text. Each pattern is a single character class, so a
-// search never backtracks, however long the text.
+// The index of the first match at or after `from`, or the end of the text. Each pattern is a single character class, so
+// a search never backtracks, however long the text.
 const findFrom = (pattern: RegExp, text: string, from: number): number =>
   Object.assign(new RegExp(pattern), { lastIndex: from }).exec(text)?.index ?? text.length
 
-// Runs before the 64 KB cut, so an inlined image cannot use up the text that is read. A long tag keeps only its name, so
-// a long <style ...> still hides its block, but a longer name such as <style-x ...> is not kept, since it hides nothing. A
-// tag that never closes loses the rest, as in a browser. Other HTML is
-// unchanged. Scans stop at the next tag or once enough is kept, so time is linear and no more than needed is read. No
-// regex runs across the markup itself: one that did would overflow the stack on an image of a few megabytes.
+// Runs before the 64 KB cut, so an inlined image cannot use up the text that is read. A long tag keeps only its name,
+// so a long <style ...> still hides its block, but a longer name such as <style-x ...> is not kept, since it hides
+// nothing. A tag that never closes loses the rest, as in a browser. Other HTML is unchanged. Scans stop at the next tag
+// or once enough is kept, so time is linear and no more than needed is read. No regex runs across the markup itself:
+// one that did would overflow the stack on an image of a few megabytes.
 const dropLongMarkup = (html: string): string => {
   const kept: string[] = []
   let keptLength = 0

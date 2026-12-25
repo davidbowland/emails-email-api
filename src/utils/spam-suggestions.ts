@@ -43,7 +43,7 @@ export interface SuggestionEmail {
 }
 
 // The result recorded when the email arrived, and whether a current block phrase is in the email. Without one (older
-// mail), the model suggests every kind of change, and nothing can be explained.
+// mail), the model suggests phrases, removals and raises, and nothing can be explained.
 export interface SpamAssessment {
   matchesBlockPhrase: boolean
   result: SpamResult
@@ -207,9 +207,9 @@ export const toSuggestionEmail = (parsed: ParsedMail): SuggestionEmail => {
 // phrase that passes validation is in the text the model was shown. The cut never leaves half a word.
 // It must also match the raw text, capped only as the inbound filter caps it, for two reasons. toWords normalizes
 // (NFKC) before deleting format characters and sanitizing deletes first, so the two can differ. And compacting drops
-// encoded tokens, which can make two words adjacent that are not adjacent in the email. A phrase matching both
-// matches the raw email in the filter too. Removing footers can join words in the same way. The raw text is not cut at
-// 12,000 characters, because compacting lets the model's text reach past that point.
+// encoded tokens and stripBulkFooter drops footers, either of which can make two words adjacent that are not adjacent
+// in the email. A phrase matching both matches the raw email in the filter too. The raw text is not cut at 12,000
+// characters, because compacting lets the model's text reach past that point.
 const toModelFields = (
   email: SuggestionEmail,
 ): Pick<SuggestionEmail, 'from' | 'rawSubject' | 'rawText' | 'replyTo' | 'subject' | 'text'> => ({
@@ -596,7 +596,7 @@ const isPhrase = (candidate: Candidate): boolean => candidate.kind === 'addBlock
 // Brings the groups (one per level, mildest first) down to MAX_SUGGESTIONS by dropping the last phrase of the largest
 // group that still has a phrase, one at a time; a tie drops from the most aggressive level first, since the mildest
 // levels are the ones picked by default. So no level is cut just for coming last in the model's reply, and a
-// trusted-sender removal or a sensitivity raise is never dropped while a phrase is left to drop.
+// change of another kind is never dropped while a phrase is left to drop.
 const trimToTotal = (groups: Candidate[][]): Candidate[][] => {
   const phraseGroupSizes = groups.map((group) => (group.some(isPhrase) ? group.length : 0))
   const largest = Math.max(...phraseGroupSizes)
@@ -718,7 +718,7 @@ export const validateSuggestions = (
     { candidates: [], spamFilter: account.spamFilter },
   ).candidates
 
-  // Mildest level first; within a level, the other kinds before phrases, each in the model's order.
+  // Mildest level first; within a level, the other kinds before phrases, each in the order given.
   const offered = dropPointlessRemovals(accepted, account.spamFilter, assessment)
   const byLevel = SUGGESTION_LEVELS.map((level) => offered.filter((candidate) => candidate.level === level))
   return trimToTotal(byLevel)

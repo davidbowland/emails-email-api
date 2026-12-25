@@ -3,8 +3,8 @@ import { toWords } from './phrase-matching'
 // Footer wording that bulk mail carries whether or not it is spam, so a block phrase taken from it would catch wanted
 // newsletters and lists. These patterns only ever remove text or drop a phrase; none is ever suggested. English only.
 
-// ReDoS guard: every pattern has bounded quantifiers only, and every search around a match looks at a bounded window, so
-// time stays linear in the text (callers cap it at 64 KB).
+// ReDoS guard: every pattern has bounded quantifiers only, and every search around a match looks at a bounded window,
+// so time stays linear in the text (callers cap it at 64 KB).
 
 // HTML tags become spaces and plain text wraps, so any short run of whitespace may stand between two words.
 const toPattern = (source: string): RegExp => new RegExp(source.replaceAll(' ', '\\s{1,8}'), 'giu')

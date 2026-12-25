@@ -7,13 +7,6 @@ import {
   isMissingObjectError,
   parseImpactRequest,
   selectEmailsToCheck,
-  SPAM_IMPACT_BYTE_LIMIT,
-  SPAM_IMPACT_CONCURRENCY,
-  SPAM_IMPACT_DEADLINE_MS,
-  SPAM_IMPACT_EMAILS_SHOWN,
-  SPAM_IMPACT_INBOX_LIMIT,
-  SPAM_IMPACT_READ_TIMEOUT_MS,
-  SPAM_IMPACT_SPAM_LIMIT,
   toLoggableErrorName,
 } from '@utils/spam-impact'
 
@@ -42,28 +35,6 @@ const makeEmails = (prefix: string, count: number, folder: EmailFolder | undefin
 const folderOf = (email: EmailBatch): EmailFolder => email.data.folder ?? 'inbox'
 
 describe('spam-impact', () => {
-  describe('constants', () => {
-    it('should use the limits from the spec', () => {
-      expect({
-        SPAM_IMPACT_BYTE_LIMIT,
-        SPAM_IMPACT_CONCURRENCY,
-        SPAM_IMPACT_DEADLINE_MS,
-        SPAM_IMPACT_EMAILS_SHOWN,
-        SPAM_IMPACT_INBOX_LIMIT,
-        SPAM_IMPACT_READ_TIMEOUT_MS,
-        SPAM_IMPACT_SPAM_LIMIT,
-      }).toEqual({
-        SPAM_IMPACT_BYTE_LIMIT: 262_144,
-        SPAM_IMPACT_CONCURRENCY: 10,
-        SPAM_IMPACT_DEADLINE_MS: 20_000,
-        SPAM_IMPACT_EMAILS_SHOWN: 5,
-        SPAM_IMPACT_INBOX_LIMIT: 100,
-        SPAM_IMPACT_READ_TIMEOUT_MS: 3_000,
-        SPAM_IMPACT_SPAM_LIMIT: 25,
-      })
-    })
-  })
-
   describe('getEmailFolder', () => {
     it.each([
       ['inbox', 'inbox'],

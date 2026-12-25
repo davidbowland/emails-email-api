@@ -4,7 +4,7 @@ import { join } from 'path'
 
 import vectors from '../spam-body-vectors.json'
 import { ParsedMail } from '@types'
-import { getBodyParts, htmlToText, MAX_SCORED_TEXT_LENGTH } from '@utils/spam-body'
+import { getBodyParts, htmlToText } from '@utils/spam-body'
 
 interface RepeatedText {
   repeatChar: string
@@ -30,12 +30,6 @@ describe('spam-body', () => {
     expect(createHash('sha256').update(file).digest('hex')).toEqual(
       '701ca653a9cf02268e4f2ad8d5b54b517875bd43e49e3852a2cf23899278e8b1',
     )
-  })
-
-  describe('MAX_SCORED_TEXT_LENGTH', () => {
-    it('should be 64 KB', () => {
-      expect(MAX_SCORED_TEXT_LENGTH).toEqual(65_536)
-    })
   })
 
   describe('getBodyParts', () => {

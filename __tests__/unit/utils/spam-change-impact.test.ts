@@ -115,7 +115,8 @@ describe('spam-change-impact', () => {
         expect(idsFor([remove('example.com'), remove('sam@example.com')])).toEqual([['sam'], []])
       })
 
-      // Neither change alone catches this mail, so without this both rows would show nothing for mail they catch together.
+      // Neither change alone catches this mail, so without this both rows would show nothing for mail they catch
+      // together.
       test('should judge other changes as if the requested removals were made', () => {
         const trusted = [makeEmail('a', { score: 4, verifiedSenders: ['a@other.example'] }), other]
 
