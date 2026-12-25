@@ -1,4 +1,4 @@
-import { email } from '../../../__mocks__'
+import { attachment, email } from '../../../__mocks__'
 import eventJson from '@events/received/attachments/get-attachment.json'
 import { getAttachmentHandler } from '@handlers/received/attachments/get-attachment'
 import * as dynamodb from '@services/dynamodb'
@@ -51,6 +51,34 @@ describe('get-attachment', () => {
       const result = await getAttachmentHandler(event)
 
       expect(result).toEqual(status.INTERNAL_SERVER_ERROR)
+    })
+
+    test('expect the raw key to be signed when older mail is stored with a slash in the attachment id', async () => {
+      jest.mocked(dynamodb).getReceivedById.mockResolvedValueOnce({
+        ...email,
+        attachments: [attachment, { ...attachment, id: 'images/logo@example.com' }],
+      })
+      const attachmentId = '7ee8919ef96b96265ab78da95431e160645406a981b51c37681f7cb3b06ac607'
+      const result = await getAttachmentHandler({
+        ...event,
+        pathParameters: { ...event.pathParameters, attachmentId },
+      })
+
+      expect(s3.getSignedS3Url).toHaveBeenCalledWith(
+        'received/account/7yh8g-7ytguy-98ui8u-5efka-87y87y/images/logo@example.com',
+      )
+      expect(result).toEqual(expect.objectContaining(status.OK))
+    })
+
+    test('expect the requested id to be signed when it is not on the record', async () => {
+      await getAttachmentHandler({
+        ...event,
+        pathParameters: { ...event.pathParameters, attachmentId: 'unlisted@example.com' },
+      })
+
+      expect(s3.getSignedS3Url).toHaveBeenCalledWith(
+        'received/account/7yh8g-7ytguy-98ui8u-5efka-87y87y/unlisted@example.com',
+      )
     })
 
     test('expect OK when index exists', async () => {

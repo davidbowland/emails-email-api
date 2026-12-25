@@ -1,4 +1,5 @@
 import { EmailAddressParsed, EmailAddressReplyTo, EmailContents, EmailHeaders, ParsedMail } from '../types'
+import { getAttachmentId } from './attachments'
 
 const emptyAddress: EmailAddressParsed = {
   html: '',
@@ -24,7 +25,7 @@ const emptyAddressReplyTo: EmailAddressReplyTo = {
 export const convertParsedContentsToEmail = (emailId: string, parsedMail: ParsedMail): EmailContents => ({
   attachments: parsedMail.attachments?.map((attachment) => ({
     filename: attachment.filename ?? 'unknown',
-    id: attachment.cid ?? attachment.checksum,
+    id: getAttachmentId(attachment),
     size: parseInt(`${attachment.size}`.replace(/\D+/g, ''), 10),
     type: attachment.type,
   })),

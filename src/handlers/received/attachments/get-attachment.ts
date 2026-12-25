@@ -1,6 +1,7 @@
 import { getReceivedById } from '../../../services/dynamodb'
 import { getSignedS3Url } from '../../../services/s3'
 import { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from '../../../types'
+import { getStoredAttachmentId } from '../../../utils/attachments'
 import { validateUsernameInEvent } from '../../../utils/events'
 import { log, redactEvent } from '../../../utils/logging'
 import status from '../../../utils/status'
@@ -16,9 +17,10 @@ export const getAttachmentHandler = async (event: APIGatewayProxyEventV2): Promi
     }
 
     try {
-      await getReceivedById(accountId, emailId)
+      const { attachments } = await getReceivedById(accountId, emailId)
       try {
-        const url = await getSignedS3Url(`received/${accountId}/${emailId}/${attachmentId}`)
+        const storedId = getStoredAttachmentId(attachmentId, attachments)
+        const url = await getSignedS3Url(`received/${accountId}/${emailId}/${storedId}`)
         return {
           ...status.OK,
           body: JSON.stringify({ url }),

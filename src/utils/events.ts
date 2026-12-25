@@ -256,8 +256,8 @@ export const formatEmail = (email: Email): Email => {
         throw new Error('filename is required for all attachments')
       } else if (!attachment.id) {
         throw new Error('id is required for all attachments')
-      } else if (!attachment.size || isNaN(parseInt(`${attachment.size}`.replace(/\D+/g, ''), 10))) {
-        throw new Error('size miust be an integer for all attachments')
+      } else if (isNaN(parseInt(`${attachment.size}`.replace(/\D+/g, ''), 10))) {
+        throw new Error('size must be an integer for all attachments')
       } else if (!attachment.type) {
         throw new Error('type is required for all attachments')
       }
