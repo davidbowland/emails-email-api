@@ -90,6 +90,120 @@
           "repeatCount": 65536
         }
       ]
+    },
+    {
+      "note": "text after an inlined image larger than 64 KB",
+      "html": [
+        "<p>Before</p><img alt=\"x\" src=\"data:image/png;base64,",
+        {
+          "repeatChar": "A",
+          "repeatCount": 100000
+        },
+        "\"><p>After the image</p>"
+      ],
+      "expected": [" Before   After the image "]
+    },
+    {
+      "note": "text after an inlined image with wrapped base64 lines",
+      "html": [
+        "<img src='data:image/png;base64,",
+        {
+          "repeatChar": "AAAA\n",
+          "repeatCount": 20000
+        },
+        "'>After"
+      ],
+      "expected": [" After"]
+    },
+    {
+      "note": "text after a percent-encoded data URI larger than 64 KB",
+      "html": [
+        "<img src=\"data:image/svg+xml,",
+        {
+          "repeatChar": "%3Cg%3E",
+          "repeatCount": 10000
+        },
+        "\">After"
+      ],
+      "expected": [" After"]
+    },
+    {
+      "note": "inlined image whose tag has a > in an earlier attribute",
+      "html": [
+        "<img alt=\"a > b\" src=\"data:image/png;base64,",
+        {
+          "repeatChar": "A",
+          "repeatCount": 100000
+        },
+        "\">After"
+      ],
+      "expected": ["  b\" src=\"data:image/png\">After"]
+    },
+    {
+      "note": "long style tag still hides its block",
+      "html": [
+        "Shown<style title=\"",
+        {
+          "repeatChar": "a",
+          "repeatCount": 3000
+        },
+        "\">hidden</style>After"
+      ],
+      "expected": ["Shown After"]
+    },
+    {
+      "note": "long tag that never closes",
+      "html": [
+        "Shown<img src=\"data:image/png;base64,",
+        {
+          "repeatChar": "A",
+          "repeatCount": 100000
+        }
+      ],
+      "expected": ["Shown "]
+    },
+    {
+      "note": "a < that does not start a tag is kept, however long the text after it",
+      "html": [
+        "1 < ",
+        {
+          "repeatChar": "a",
+          "repeatCount": 3000
+        }
+      ],
+      "expected": [
+        [
+          "1 < ",
+          {
+            "repeatChar": "a",
+            "repeatCount": 3000
+          }
+        ]
+      ]
+    },
+    {
+      "note": "text of more than 64 KB after an inlined image is still capped",
+      "html": [
+        "<img src=\"data:image/png;base64,",
+        {
+          "repeatChar": "A",
+          "repeatCount": 100000
+        },
+        "\">",
+        {
+          "repeatChar": "a",
+          "repeatCount": 70000
+        }
+      ],
+      "expected": [
+        [
+          " ",
+          {
+            "repeatChar": "a",
+            "repeatCount": 65531
+          }
+        ]
+      ]
     }
   ],
   "senderRules": [
@@ -347,6 +461,193 @@
       "text": "Welcome to ISTANBUL",
       "phrase": "Istanbul",
       "expected": true
+    },
+    {
+      "note": "phrase after an inlined image larger than 64 KB",
+      "subject": "Hello",
+      "html": [
+        "<img src=\"data:image/png;base64,",
+        {
+          "repeatChar": "A",
+          "repeatCount": 100000
+        },
+        "\"><p>Get your free money today</p>"
+      ],
+      "phrase": "free money",
+      "expected": true
+    }
+  ],
+  "settingsDecisions": [
+    {
+      "note": "score at the low threshold",
+      "ruleIds": ["merge-tag"],
+      "score": 8,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "low",
+        "trustedSenders": []
+      },
+      "expected": true
+    },
+    {
+      "note": "score below the low threshold",
+      "ruleIds": ["merge-tag"],
+      "score": 7,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "low",
+        "trustedSenders": []
+      },
+      "expected": false
+    },
+    {
+      "note": "score at the medium threshold",
+      "ruleIds": ["merge-tag"],
+      "score": 5,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "medium",
+        "trustedSenders": []
+      },
+      "expected": true
+    },
+    {
+      "note": "score below the medium threshold",
+      "ruleIds": ["merge-tag"],
+      "score": 4,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "medium",
+        "trustedSenders": []
+      },
+      "expected": false
+    },
+    {
+      "note": "score at the high threshold",
+      "ruleIds": ["merge-tag"],
+      "score": 3,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "high",
+        "trustedSenders": []
+      },
+      "expected": true
+    },
+    {
+      "note": "score below the high threshold",
+      "ruleIds": ["merge-tag"],
+      "score": 2,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "high",
+        "trustedSenders": []
+      },
+      "expected": false
+    },
+    {
+      "note": "an unknown sensitivity reads as medium, at the threshold",
+      "ruleIds": ["merge-tag"],
+      "score": 5,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "unknown",
+        "trustedSenders": []
+      },
+      "expected": true
+    },
+    {
+      "note": "an unknown sensitivity reads as medium, below the threshold",
+      "ruleIds": ["merge-tag"],
+      "score": 4,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "unknown",
+        "trustedSenders": []
+      },
+      "expected": false
+    },
+    {
+      "note": "both signs with the rule absent",
+      "ruleIds": ["display-name-mismatch", "dmarc-fail"],
+      "score": 4,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "medium",
+        "trustedSenders": []
+      },
+      "expected": false
+    },
+    {
+      "note": "both signs with the rule off",
+      "ruleIds": ["display-name-mismatch", "dmarc-fail"],
+      "score": 4,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "medium",
+        "trustedSenders": [],
+        "blockSuspiciousSenders": false
+      },
+      "expected": false
+    },
+    {
+      "note": "both signs with the rule on",
+      "ruleIds": ["display-name-mismatch", "dmarc-fail"],
+      "score": 4,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "medium",
+        "trustedSenders": [],
+        "blockSuspiciousSenders": true
+      },
+      "expected": true
+    },
+    {
+      "note": "both signs with the rule on at low sensitivity",
+      "ruleIds": ["display-name-mismatch", "dmarc-fail"],
+      "score": 4,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "low",
+        "trustedSenders": [],
+        "blockSuspiciousSenders": true
+      },
+      "expected": true
+    },
+    {
+      "note": "only the DMARC sign with the rule on",
+      "ruleIds": ["dmarc-fail"],
+      "score": 2,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "medium",
+        "trustedSenders": [],
+        "blockSuspiciousSenders": true
+      },
+      "expected": false
+    },
+    {
+      "note": "only the name sign with the rule on",
+      "ruleIds": ["display-name-mismatch"],
+      "score": 2,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "medium",
+        "trustedSenders": [],
+        "blockSuspiciousSenders": true
+      },
+      "expected": false
+    },
+    {
+      "note": "a value other than true does not turn the rule on",
+      "ruleIds": ["display-name-mismatch", "dmarc-fail"],
+      "score": 4,
+      "spamFilter": {
+        "blockPhrases": [],
+        "sensitivity": "medium",
+        "trustedSenders": [],
+        "blockSuspiciousSenders": "true"
+      },
+      "expected": false
     }
   ]
 }

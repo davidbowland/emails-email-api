@@ -45,6 +45,8 @@ export type SpamSensitivity = 'low' | 'medium' | 'high'
 
 export interface SpamFilter {
   blockPhrases: string[]
+  // Sends mail that shows both suspicious-sender signs to Spam. Absent (every account saved before it) means off.
+  blockSuspiciousSenders?: boolean
   sensitivity: SpamSensitivity
   trustedSenders: string[]
 }

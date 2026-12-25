@@ -27,11 +27,17 @@ interface RepeatedText {
   repeatCount: number
 }
 
+type VectorText = string | RepeatedText | (string | RepeatedText)[]
+
 type ParsedParts = Pick<ParsedMail, 'subject' | 'text' | 'html'>
 
 // A vector string is either literal or a repeated character, as in spam-body.test.ts
-const resolveText = (value: string | RepeatedText | undefined): string | undefined =>
-  typeof value === 'object' ? value.repeatChar.repeat(value.repeatCount) : value
+const resolveText = (value: VectorText | undefined): string | undefined =>
+  Array.isArray(value)
+    ? value.map(resolveText).join('')
+    : typeof value === 'object'
+      ? value.repeatChar.repeat(value.repeatCount)
+      : value
 
 // The raw MIME builder from emails-inbound-service's spam-body-vectors.test.ts, so both repos parse the same bytes
 const part = (type: string, content: string): string =>
