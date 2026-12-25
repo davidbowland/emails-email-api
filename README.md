@@ -82,6 +82,12 @@ Deploy this API before `emails-inbound-service`, and `emails-inbound-service` be
 
 Infrastructure specific to this API lives in this repo's `template.yaml`. Infrastructure shared across the `emails` project (Cognito, IAM, DNS) lives in the separate `emails-infrastructure` repo.
 
+### Received attachment ids
+
+A received attachment's id is a segment of both its S3 key and its download URL. It is the `Content-ID`, except that a missing or blank one becomes the checksum, and one that contains `/` or `%`, or is `.` or `..`, becomes its SHA-256 in hex. The rule is `getAttachmentId` in `src/utils/attachments.ts`, and `emails-inbound-service` has its own copy, which names the S3 objects. Both repos hold the same `__tests__/unit/attachment-id-vectors.json`, and each repo's tests check its hash. Change both copies of the code, the vectors and both hashes together.
+
+Mail stored before this rule keeps the raw `Content-ID` in its record and S3 key, so the download route looks up the stored id that matches the requested one.
+
 ### Spam folder and spam filter
 
 - **Folder.** A received email carries `folder` (`inbox` or `spam`); an email stored before the field existed has none and reads as `inbox`. `GET /v1/accounts/{accountId}/emails/received?folder=spam` lists one folder (default `inbox`; any other value is 400). `PATCH` on a received email may `replace` `/folder` with `inbox` or `spam` (other values are 400, other ops on `/folder` are 403), alongside the existing `/viewed`.
