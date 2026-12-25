@@ -182,6 +182,11 @@
       ]
     },
     {
+      "note": "a long tag whose name only starts with style hides nothing",
+      "html": ["<style-x title=\"", { "repeatChar": "a", "repeatCount": 2100 }, "\">seen</style-x><p>after</p>"],
+      "expected": [" seen  after "]
+    },
+    {
       "note": "text of more than 64 KB after an inlined image is still capped",
       "html": [
         "<img src=\"data:image/png;base64,",

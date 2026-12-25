@@ -17,6 +17,7 @@ const HTML_TAG = /<[^<>]{0,2048}>/g
 const MAX_TAG_LENGTH = 2_048
 const MIN_BASE64_LENGTH = 1_024
 const LONG_MARKUP_START = /;base64,|<\/?[a-z][a-z0-9]{0,31}(?![a-z0-9])/gi
+const TAG_NAME_END = /[\s/>]/
 const TAG_END = /[<>]/g
 const BASE64_END = /[^a-z0-9+/=]/gi
 // Opening and closing <script>/<style> tags only; the blocks between them are cut by position, not by a regex
@@ -76,7 +77,8 @@ const findFrom = (pattern: RegExp, text: string, from: number): number =>
   Object.assign(new RegExp(pattern), { lastIndex: from }).exec(text)?.index ?? text.length
 
 // Runs before the 64 KB cut, so an inlined image cannot use up the text that is read. A long tag keeps only its name, so
-// a long <style ...> still hides its block; one that never closes loses the rest, as in a browser. Other HTML is
+// a long <style ...> still hides its block, but a longer name such as <style-x ...> is not kept, since it hides nothing. A
+// tag that never closes loses the rest, as in a browser. Other HTML is
 // unchanged. Scans stop at the next tag or once enough is kept, so time is linear and no more than needed is read. No
 // regex runs across the markup itself: one that did would overflow the stack on an image of a few megabytes.
 const dropLongMarkup = (html: string): string => {
@@ -95,7 +97,8 @@ const dropLongMarkup = (html: string): string => {
         ? end - index - 1 > MAX_TAG_LENGTH && html.charAt(end) !== '<'
         : end - contentStart >= MIN_BASE64_LENGTH
       if (isLong) {
-        const piece = `${html.slice(position, index)}${isTag ? `${start}>` : ''}`
+        const tag = TAG_NAME_END.test(html.charAt(contentStart)) ? `${start}>` : '<>'
+        const piece = `${html.slice(position, index)}${isTag ? tag : ''}`
         kept.push(piece)
         keptLength += piece.length
         position = isTag ? end + 1 : end

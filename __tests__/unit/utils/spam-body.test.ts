@@ -28,7 +28,7 @@ describe('spam-body', () => {
     const file = readFileSync(join(__dirname, '../spam-body-vectors.json'))
 
     expect(createHash('sha256').update(file).digest('hex')).toEqual(
-      '3c0d1bbcf0f7411489349ff90ee329ae9732ec314b73d4ed471cee28a2538ea7',
+      '701ca653a9cf02268e4f2ad8d5b54b517875bd43e49e3852a2cf23899278e8b1',
     )
   })
 
