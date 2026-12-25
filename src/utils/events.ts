@@ -69,12 +69,18 @@ const validateSpamFilterList = (
   return [...list]
 }
 
+const isSpamFilterObject = (spamFilter: unknown): boolean =>
+  typeof spamFilter === 'object' && spamFilter !== null && !Array.isArray(spamFilter)
+
 export const formatSpamFilter = (spamFilter: SpamFilter): SpamFilter => {
-  if (typeof spamFilter !== 'object' || spamFilter === null || Array.isArray(spamFilter)) {
+  if (!isSpamFilterObject(spamFilter)) {
     throw new Error('spamFilter must be an object')
   }
   if (!SPAM_SENSITIVITIES.includes(spamFilter.sensitivity)) {
     throw new Error(`spamFilter.sensitivity must be one of ${SPAM_SENSITIVITIES.join(', ')}`)
+  }
+  if (spamFilter.blockSuspiciousSenders !== undefined && typeof spamFilter.blockSuspiciousSenders !== 'boolean') {
+    throw new Error('spamFilter.blockSuspiciousSenders must be true or false')
   }
 
   return {
@@ -91,6 +97,10 @@ export const formatSpamFilter = (spamFilter: SpamFilter): SpamFilter => {
       (sender) => TRUSTED_SENDER_PATTERN.test(sender),
       'be an email address, an @domain or a domain',
     ),
+    // Left out when absent, so an account that never set it is stored exactly as before.
+    ...(spamFilter.blockSuspiciousSenders === undefined
+      ? {}
+      : { blockSuspiciousSenders: spamFilter.blockSuspiciousSenders }),
   }
 }
 
@@ -101,6 +111,21 @@ export const formatSpamFilter = (spamFilter: SpamFilter): SpamFilter => {
 // patch target, so its spamFilter is always present and is validated as part of the post-patch
 // account. On PUT, put-account.ts reads the stored item and passes its spamFilter through
 // extractAccountFromEvent; the default applies only when nothing is stored.
+// The same goes for blockSuspiciousSenders alone: a spamFilter without it comes from a client that cannot express the
+// choice, so the stored one is kept, and only an explicit false turns it off. PATCH passes no stored spamFilter, so
+// removing the member there does turn it off.
+const resolveSpamFilter = (spamFilter: SpamFilter | undefined, storedSpamFilter: SpamFilter): SpamFilter => {
+  if (spamFilter === undefined) {
+    return storedSpamFilter
+  }
+  const { blockSuspiciousSenders } = storedSpamFilter
+  return isSpamFilterObject(spamFilter) &&
+    spamFilter.blockSuspiciousSenders === undefined &&
+    typeof blockSuspiciousSenders === 'boolean'
+    ? { ...spamFilter, blockSuspiciousSenders }
+    : spamFilter
+}
+
 export const formatAccount = (account: Account, storedSpamFilter: SpamFilter = DEFAULT_SPAM_FILTER): Account => {
   if (!Array.isArray(account.bounceSenders)) {
     throw new Error('bounceSenders must be an array of email addresses or domains')
@@ -132,7 +157,7 @@ export const formatAccount = (account: Account, storedSpamFilter: SpamFilter = D
     notificationPreview: NOTIFICATION_PREVIEWS.includes(account.notificationPreview)
       ? account.notificationPreview
       : 'none',
-    spamFilter: formatSpamFilter(account.spamFilter === undefined ? storedSpamFilter : account.spamFilter),
+    spamFilter: formatSpamFilter(resolveSpamFilter(account.spamFilter, storedSpamFilter)),
   }
 }
 
