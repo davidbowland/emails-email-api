@@ -17,13 +17,21 @@ const withoutRemovedEntries = (spamFilter: SpamFilter, changes: SpamImpactChange
   ),
 })
 
-const applyChange = (spamFilter: SpamFilter, change: SpamImpactChange, changes: SpamImpactChange[]): SpamFilter => {
-  if (change.kind === 'raiseSensitivity') {
-    return { ...spamFilter, sensitivity: change.value }
+// The settings to compare for one change. A removal is judged against the current filter. Any other change is judged as if
+// the request's removals were already made: while a sender is trusted no other change can catch their mail, so each row
+// would show nothing for mail that the changes catch together.
+const getSettings = (
+  spamFilter: SpamFilter,
+  change: SpamImpactChange,
+  changes: SpamImpactChange[],
+): { after: SpamFilter; before: SpamFilter } => {
+  const untrusted = withoutRemovedEntries(spamFilter, changes)
+  if (change.kind === 'removeTrustedSender') {
+    return { after: untrusted, before: spamFilter }
   }
-  return change.kind === 'blockSuspiciousSenders'
-    ? { ...spamFilter, blockSuspiciousSenders: true }
-    : withoutRemovedEntries(spamFilter, changes)
+  return change.kind === 'raiseSensitivity'
+    ? { after: { ...untrusted, sensitivity: change.value }, before: untrusted }
+    : { after: { ...untrusted, blockSuspiciousSenders: true }, before: untrusted }
 }
 
 // A removal counts only the emails its own entry covers.
@@ -45,9 +53,9 @@ const getAnswer = (
   if (!isAffected(change, result, spamFilter)) {
     return false
   }
-  const changed = applyChange(spamFilter, change, changes)
+  const { after, before } = getSettings(spamFilter, change, changes)
   const isNewlySpam = (matches: boolean): boolean =>
-    wouldGoToSpam(result, changed, matches) && !wouldGoToSpam(result, spamFilter, matches)
+    wouldGoToSpam(result, after, matches) && !wouldGoToSpam(result, before, matches)
   // With no phrases saved, none can match.
   const possibleMatches =
     spamFilter.blockPhrases.length === 0
