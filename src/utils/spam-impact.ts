@@ -1,7 +1,6 @@
 import {
   EmailBatch,
   EmailFolder,
-  ParsedMail,
   SpamEmailImpactResult,
   SpamFolderCounts,
   SpamFolderImpact,
@@ -12,8 +11,6 @@ import {
 } from '../types'
 import { sanitizeEmailText } from './email-text'
 import { isValidBlockPhrase, SPAM_FILTER_MAX_ENTRIES, SPAM_FILTER_MAX_ENTRY_LENGTH } from './events'
-import { createPhraseMatcher, toWords } from './phrase-matching'
-import { getBodyParts, SUBJECT_MATCH_LENGTH } from './spam-body'
 
 // The newest emails checked in each folder. The 4:1 ratio of these caps sets the read order, so a deadline cuts both
 // folders about equally.
@@ -72,17 +69,6 @@ export const selectEmailsToCheck = (
 }
 
 const isString = (value: unknown): value is string => typeof value === 'string'
-
-// The same rule as the inbound filter's classifyEmail: one matcher for the subject and one for each body part, and a
-// phrase matches if any one of them matches, so a phrase never spans two parts. Attachments are never read.
-export const matchesPhrases = (
-  parsed: Pick<ParsedMail, 'subject' | 'text' | 'html'>,
-  phraseWords: string[][],
-): boolean[] => {
-  const subject = isString(parsed.subject) ? parsed.subject.slice(0, SUBJECT_MATCH_LENGTH) : ''
-  const matchers = [subject, ...getBodyParts(parsed as ParsedMail)].map((part) => createPhraseMatcher(toWords(part)))
-  return phraseWords.map((words) => matchers.some((matcher) => matcher(words)))
-}
 
 // Cut by code point, so an emoji or other astral character is never split in half
 const toShownText = (value: unknown): string =>

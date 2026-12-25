@@ -9,11 +9,21 @@ import {
   refundSpamSuggestionUsage,
 } from '../../services/dynamodb'
 import { getS3Object } from '../../services/s3'
-import { Account, APIGatewayProxyEventV2, APIGatewayProxyResultV2, ParsedMail } from '../../types'
+import {
+  Account,
+  APIGatewayProxyEventV2,
+  APIGatewayProxyResultV2,
+  Email,
+  ParsedMail,
+  SpamSuggestionsResponse,
+} from '../../types'
 import { validateUsernameInEvent } from '../../utils/events'
 import { log, logError, logWarn, redactEvent } from '../../utils/logging'
+import { parseSpamResult } from '../../utils/spam-result'
 import {
+  assessSpamResult,
   buildSuggestionRequest,
+  explainSpamResult,
   extractSuggestionToolInput,
   toSuggestionEmail,
   validateSuggestions,
@@ -64,10 +74,13 @@ const isNotFound = (error: unknown): boolean => error instanceof Error && NOT_FO
 
 // An email (or account) that does not exist is answered 404, as get-contents.ts does; any other failure
 // is rethrown and answered 500.
-const getAccountAndEmail = async (accountId: string, emailId: string): Promise<Account | undefined> => {
+const getAccountAndEmail = async (
+  accountId: string,
+  emailId: string,
+): Promise<{ account: Account; record: Email } | undefined> => {
   try {
-    await getReceivedById(accountId, emailId)
-    return await getAccountById(accountId)
+    const record = await getReceivedById(accountId, emailId)
+    return { account: await getAccountById(accountId), record }
   } catch (error: unknown) {
     if (isNotFound(error)) {
       return undefined
@@ -96,7 +109,14 @@ const logBedrockUnavailable = (accountId: string, emailId: string, error: unknow
 
 // Everything after the quota is counted. Never throws: every failure becomes a 500 or 503 result, so
 // the caller can refund the count.
-const generateSuggestions = async (account: Account, accountId: string, emailId: string): Promise<HandlerResult> => {
+// The recorded result comes only from the email's record, which the sender cannot write to. The email's own headers and
+// text never count as a result, whatever they claim.
+const generateSuggestions = async (
+  account: Account,
+  record: Email,
+  accountId: string,
+  emailId: string,
+): Promise<HandlerResult> => {
   try {
     const parsed = await getParsedEmail(accountId, emailId)
     if (parsed === undefined) {
@@ -104,7 +124,9 @@ const generateSuggestions = async (account: Account, accountId: string, emailId:
     }
     const email = toSuggestionEmail(parsed)
 
-    const command = buildSuggestionRequest(account, email)
+    const spamResult = parseSpamResult(record.spamResult)
+    const assessment = spamResult && assessSpamResult(parsed, account.spamFilter, spamResult)
+    const command = buildSuggestionRequest(account, email, assessment)
     const response = await converse(command).catch((error: unknown) => {
       if (BEDROCK_UNAVAILABLE_ERRORS.has(errorName(error) as string)) {
         logBedrockUnavailable(accountId, emailId, error)
@@ -116,14 +138,18 @@ const generateSuggestions = async (account: Account, accountId: string, emailId:
       return status.SERVICE_UNAVAILABLE
     }
 
-    const suggestions = validateSuggestions(extractSuggestionToolInput(response), account, email)
+    const suggestions = validateSuggestions(extractSuggestionToolInput(response), account, email, undefined, assessment)
+    const responseBody: SpamSuggestionsResponse = {
+      ...(assessment ? { explanation: explainSpamResult(account.spamFilter, assessment) } : {}),
+      suggestions,
+    }
     log('Spam suggestions generated', {
       accountId,
       count: suggestions.length,
       messageId: emailId,
       model: command.input.modelId,
     })
-    return { ...status.OK, body: JSON.stringify({ suggestions }) }
+    return { ...status.OK, body: JSON.stringify(responseBody) }
   } catch (error) {
     logError('Spam suggestions failed', { accountId, error: errorName(error), messageId: emailId })
     return status.INTERNAL_SERVER_ERROR
@@ -155,8 +181,8 @@ export const postSpamSuggestionsHandler = async (
       return status.FORBIDDEN
     }
 
-    const account = await getAccountAndEmail(accountId, emailId)
-    if (account === undefined) {
+    const found = await getAccountAndEmail(accountId, emailId)
+    if (found === undefined) {
       return status.NOT_FOUND
     }
 
@@ -165,7 +191,7 @@ export const postSpamSuggestionsHandler = async (
       return DAILY_LIMIT_RESPONSE
     }
 
-    const result = await generateSuggestions(account, accountId, emailId)
+    const result = await generateSuggestions(found.account, found.record, accountId, emailId)
     if (result.statusCode >= 500) {
       await refundUsage(accountId, emailId, now)
     }

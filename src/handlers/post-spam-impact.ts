@@ -11,6 +11,7 @@ import {
   SpamImpactDependencies,
   SpamImpactRequest,
 } from '../types'
+import { matchesPhrases } from '../utils/email-phrases'
 import { validateUsernameInEvent } from '../utils/events'
 import { log, logError, redactEvent } from '../utils/logging'
 import { toWords } from '../utils/phrase-matching'
@@ -19,7 +20,6 @@ import {
   countByFolder,
   countFailedReasons,
   isMissingObjectError,
-  matchesPhrases,
   parseImpactRequest,
   selectEmailsToCheck,
   SPAM_IMPACT_BYTE_LIMIT,

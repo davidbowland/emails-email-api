@@ -167,7 +167,8 @@ export interface EmailOutbound {
 
 // Every kind only ever tightens the filter: a suggestion derived from a hostile email must not be
 // able to loosen it.
-export type SpamSuggestionKind = 'addBlockPhrase' | 'removeTrustedSender' | 'raiseSensitivity'
+export type SpamSuggestionKind =
+  'addBlockPhrase' | 'blockSuspiciousSenders' | 'removeTrustedSender' | 'raiseSensitivity'
 
 // How far a suggestion reaches, mildest first: targeted rarely catches wanted mail, aggressive catches the most.
 export type SpamSuggestionLevel = 'targeted' | 'broader' | 'aggressive'
@@ -178,6 +179,21 @@ export interface SpamSuggestion {
   level: SpamSuggestionLevel
   reason: string
   value: string
+}
+
+// Why the message was where it was, judged by the current settings. Facts only: the UI owns the words.
+// caughtNow: the current settings already send it to Spam. trusted: a trusted sender let it through.
+export type SpamExplanationOutcome = 'belowThreshold' | 'trusted' | 'caughtNow'
+
+export interface SpamExplanation {
+  outcome: SpamExplanationOutcome
+  sensitivity: SpamSensitivity
+  signals: string[] // SpamResult.ruleIds, after 'ses-fail' when SES failed the message
+}
+
+export interface SpamSuggestionsResponse {
+  explanation?: SpamExplanation // absent when no result was recorded for the email
+  suggestions: SpamSuggestion[]
 }
 
 // Spam impact
