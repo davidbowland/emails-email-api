@@ -81,6 +81,13 @@ For more options, visit https://groups.google.com/d/optout.`,
       'View this email as a web page.',
       'See the web version.',
       'Ask to be taken off our list.',
+      'Take me off this list.',
+      'This email was intended for owner@example.net.',
+      'If you would prefer not to receive emails like this, tell us.',
+      'Cancel your subscription.',
+      'Update your profile.',
+      'Our mailing address is: 12 Sample Street.',
+      'Forward to a friend.',
       'Add news@example.com to your address book.',
     ])('should remove an ordinary footer line - %p', (footer) => {
       expect(words(stripBulkFooter(`${pitch} ${footer}`))).toEqual(pitch)
