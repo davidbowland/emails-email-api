@@ -15,23 +15,26 @@ const MAIL = '(?:e-?mails?|messages?|newsletters?|mailings?)'
 const STRONG_PATTERNS = [
   'un[-\\s]?subscrib',
   '\\bmailing[-\\s]list',
-  `\\breceiv(?:ed|ing) (?:this|these) ${MAIL} (?:because|as|since)\\b`,
+  `\\breceiv(?:ed|ing) (?:this|these)(?: ${MAIL})? (?:because|as|since)\\b`,
   '\\byou are (?:currently )?subscribed to\\b',
-  `\\bth(?:is|ese) ${MAIL} (?:was|were) (?:sent|mailed|delivered) to\\b`,
   "\\b(?:no longer|don['’]?t|do not) (?:wish|want) to (?:receive|get|hear)\\b",
   `\\bstop receiving (?:these |this |our |all |any |such )?(?:${MAIL}|updates|notifications)\\b`,
   '\\bgoogle groups\\b',
   '\\bgroups\\.google\\.com\\b',
   '\\bto view this discussion\\b',
-  '\\b(?:e-?mail|subscription|communication|notification|mailing)s? (?:preferences?|settings)\\b',
+  '\\b(?:e-?mail|subscription|communication|notification|mailing)s? preferences?\\b',
   '\\b(?:manage|update|change|edit) (?:your |my )?(?:preferences|subscriptions?)\\b',
   '\\ball rights reserved\\b',
-  '(?:©|\\(c\\)|\\bcopyright\\b)\\s{0,8}(?:©|\\(c\\))?\\s{0,8}(?:19|20)\\d\\d\\b',
+  '(?:©|\\(c\\))\\s{0,8}(?:19|20)\\d\\d\\b',
   '\\badd us to your (?:address book|contacts|safe senders?)\\b',
 ].map(toPattern)
 
 // Wording that also appears at the top of a message or in a pitch, so only its own sentence is footer
 const WEAK_PATTERNS = [
+  `\\b(?:stop|get|getting|want|receive|receiving) (?:these|our|such|any|future|further|more) ${MAIL}\\b`,
+  `\\bth(?:is|ese) ${MAIL} (?:was|were) (?:sent|mailed|delivered) to\\b`,
+  '\\b(?:e-?mail|subscription|communication|notification|mailing)s? settings\\b',
+  '\\bcopyright\\s{1,8}(?:19|20)\\d\\d\\b',
   `\\b(?:view|read|see|open) (?:(?:this|the|it) )?(?:${MAIL} )?(?:in|with) (?:a |your |the )?(?:web )?browser\\b`,
   `\\b(?:view|read|see|open) (?:(?:this |the )?${MAIL}|it) online\\b`,
   '\\bview online\\b',
@@ -46,6 +49,9 @@ const MAX_SENTENCE_REACH = 300
 const MAX_WORD_REACH = 100
 // HTML tags become spaces, so two or more in a row usually mean a new block
 const SENTENCE_BREAK = /[.!?]["'”’)\]]{0,2}(?=\s)|\n|\s{2,8}/gu
+// An HTML link inside a sentence, or a wrapped line, also leaves such whitespace. A sentence does not end after these.
+const UNFINISHED = /(?:[,:;]|\b(?:and|can|may|or|please|the|to|you|your))$/iu
+const MAX_UNFINISHED_LENGTH = 10
 const WHITESPACE = /\s/u
 
 interface Range {
@@ -65,9 +71,15 @@ const endOfWord = (text: string, from: number): number => {
   return offset === -1 ? Math.min(from + MAX_WORD_REACH, text.length) : from + offset
 }
 
+const findBreaks = (text: string): RegExpExecArray[] =>
+  Array.from(text.matchAll(SENTENCE_BREAK)).filter(
+    ({ 0: found, index }) =>
+      found.trim().length > 0 || !UNFINISHED.test(text.slice(Math.max(0, index - MAX_UNFINISHED_LENGTH), index)),
+  )
+
 const sentenceStart = (text: string, index: number): number => {
   const windowStart = Math.max(0, index - MAX_SENTENCE_REACH)
-  const lastBreak = Array.from(text.slice(windowStart, index).matchAll(SENTENCE_BREAK)).at(-1)
+  const lastBreak = findBreaks(text.slice(windowStart, index)).at(-1)
   if (lastBreak) {
     return windowStart + lastBreak.index + lastBreak[0].length
   }
@@ -76,7 +88,7 @@ const sentenceStart = (text: string, index: number): number => {
 
 const sentenceEnd = (text: string, index: number): number => {
   const reach = text.slice(index, index + MAX_SENTENCE_REACH)
-  const [nextBreak] = Array.from(reach.matchAll(SENTENCE_BREAK))
+  const [nextBreak] = findBreaks(reach)
   return nextBreak ? index + nextBreak.index + nextBreak[0].length : endOfWord(text, index + reach.length)
 }
 

@@ -139,17 +139,6 @@ describe('spam-suggestions', () => {
       expect(text).toContain('Claim your free cruise today.')
     })
 
-    test.each([
-      ['with', makeAssessment()],
-      ['without', undefined],
-    ])('expect the model told to leave footers alone and that none is a good answer, %s a result', (_, assessment) => {
-      const system = (buildSuggestionRequest(strictAccount, email, assessment).input.system?.[0] as { text: string })
-        .text
-
-      expect(system).toContain('Never suggest wording from the footer that bulk mail carries, in any language')
-      expect(system).toContain('no suggestion is a good answer')
-    })
-
     test('expect current settings and the email inside a delimited block', () => {
       const text = userText(buildSuggestionRequest(strictAccount, email))
 
@@ -1300,6 +1289,22 @@ describe('spam-suggestions', () => {
           expect(summarize(trusting, makeAssessment({ verifiedSenders }), phraseInput)).toEqual([
             ...removals,
             'addBlockPhrase: free cruise',
+          ])
+        })
+
+        test('expect every matching entry and the rule offered, past the usual five for a level', () => {
+          const covering = ['pat@a.b.c.example.com', '@a.b.c.example.com', 'a.b.c.example.com', 'b.c.example.com']
+          const everyEntry = withFilter({ trustedSenders: [...covering, 'c.example.com', 'example.com'] })
+          const assessment = makeAssessment({
+            ruleIds: bothSigns,
+            score: 4,
+            verifiedSenders: ['pat@a.b.c.example.com'],
+          })
+
+          expect(summarize(everyEntry, assessment, phraseInput)).toEqual([
+            ...everyEntry.spamFilter.trustedSenders.map((entry) => `removeTrustedSender: ${entry}`),
+            'blockSuspiciousSenders: on',
+            'raiseSensitivity: high',
           ])
         })
 

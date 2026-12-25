@@ -53,6 +53,33 @@ For more options, visit https://groups.google.com/d/optout.`,
       expect(words(stripBulkFooter(text))).toEqual(pitch)
     })
 
+    // As the HTML-derived text reads: each tag has become a space, so a link leaves two spaces inside its sentence.
+    it.each([
+      'To stop these emails,  unsubscribe .',
+      'If you would rather not get these emails,  unsubscribe .',
+      'If you no longer want these emails,  unsubscribe  here.',
+      'To stop these emails,  click here .',
+      "You're receiving this because you signed up at our store.   Unsubscribe ",
+      'If you would like to  unsubscribe , write to us.',
+    ])('should remove the whole of a footer sentence with a link in it - %p', (footer) => {
+      expect(words(stripBulkFooter(` ${pitch}   ${footer} `)).replace(pitch, '')).not.toMatch(/emails|receiving|would/)
+      expect(stripBulkFooter(` ${pitch}   ${footer} `)).toContain(pitch)
+    })
+
+    it('should keep a pitch without a full stop that sits in its own block before a link', () => {
+      expect(words(stripBulkFooter(' Custom cedar gazebos at half price  Unsubscribe '))).toEqual(
+        'Custom cedar gazebos at half price',
+      )
+    })
+
+    it.each([
+      ['Your email settings are out of date.', 'Verify your password at the portal.'],
+      ['Copyright 2026 notice.', 'Your site infringes our images, so pay the settlement.'],
+      ['This email was sent to owner@example.net.', 'Your parcel is held until you pay a fee.'],
+    ])('should keep the scam that follows %p', (opening, scam) => {
+      expect(words(stripBulkFooter(`${opening} ${scam}`))).toEqual(scam)
+    })
+
     it('should keep a pitch more than 300 characters after footer wording at the top', () => {
       const text = `Unsubscribe\n${'filler '.repeat(50)}\n${pitch}`
 
@@ -97,6 +124,7 @@ For more options, visit https://groups.google.com/d/optout.`,
       ['widely spaced footer words', 'view       this       email       in       '],
       ['a repeated weak phrase', 'opt out '],
       ['copyright signs', '© (c) '],
+      ['unfinished sentences', 'opt out to  '],
     ])(
       'should finish on a long hostile input of %s',
       (_, unit) => {
@@ -119,6 +147,9 @@ For more options, visit https://groups.google.com/d/optout.`,
       'subscribed to the Google Groups',
       'stop receiving emails from it',
       'no longer wish to receive',
+      'to stop these emails',
+      'rather not get these emails',
+      "you're receiving this because you signed up",
       "don't want to receive",
       'Email Preferences',
       'manage your subscription',
@@ -137,6 +168,8 @@ For more options, visit https://groups.google.com/d/optout.`,
     it.each([
       'custom cedar gazebos',
       'subscribe to our service',
+      'get our service',
+      'email marketing',
       'app development',
       'browser extension',
       'read online reviews',

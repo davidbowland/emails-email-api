@@ -93,6 +93,8 @@ const EVERYDAY_WORDS = new Set([
 ])
 const MAX_SUGGESTIONS = 12
 const MAX_SUGGESTIONS_PER_LEVEL = 5
+// Leaves room in MAX_SUGGESTIONS for the server's two other changes
+const MAX_REMOVALS = MAX_SUGGESTIONS - 2
 // The prompt asks for up to 4 phrases per level; this is the model's room for 12 suggestions with their reasons.
 const MAX_TOKENS = 1536
 
@@ -469,7 +471,7 @@ const REASON_PATTERNS = [
 const FIXED_REASONS: Record<SpamSuggestionKind, string> = {
   addBlockPhrase: 'This phrase appears in the email you moved to Spam.',
   blockSuspiciousSenders:
-    "Replies go to an address that doesn't match the sender's name, and we couldn't confirm who sent this.",
+    "The reply address doesn't match the sender's name, and we couldn't confirm it came from the address it shows.",
   raiseSensitivity: 'A higher setting catches more mail like this.',
   removeTrustedSender: "This email's sender is on your trusted list.",
 }
@@ -635,7 +637,7 @@ const isCaughtOnceUntrusted = (spamFilter: SpamFilter, assessment: SpamAssessmen
 const getServerCandidates = (spamFilter: SpamFilter, assessment: SpamAssessment): Candidate[] => {
   const { result } = assessment
   // Mail that SES failed goes to Spam even from a trusted sender, so removing one would change nothing.
-  const removals = result.sesFail ? [] : getMatchingTrustedSenders(result, spamFilter)
+  const removals = result.sesFail ? [] : getMatchingTrustedSenders(result, spamFilter).slice(0, MAX_REMOVALS)
   // The lowest level above the current one that the score reaches
   const raise = isCaughtOnceUntrusted(spamFilter, assessment)
     ? undefined
@@ -701,7 +703,10 @@ export const validateSuggestions = (
       // picking both would leave the outcome to the order they were applied in.
       const isSecondSensitivity =
         candidate.kind === 'raiseSensitivity' && result.candidates.some((c) => c.kind === 'raiseSensitivity')
+      // The server's own changes are never crowded out: each may be needed for the others to work.
+      const isServerChange = assessment !== undefined && !isPhrase(candidate)
       const isLevelFull =
+        !isServerChange &&
         result.candidates.filter((c) => c.level === candidate.level).length >= MAX_SUGGESTIONS_PER_LEVEL
       if (isSecondSensitivity || isLevelFull) {
         return result
