@@ -1,5 +1,7 @@
 import * as mailparser from 'mailparser'
 
+import { account } from '../__mocks__'
+import changesEventJson from '@events/post-spam-impact-changes.json'
 import eventJson from '@events/post-spam-impact.json'
 import { createPostSpamImpactHandler, postSpamImpactHandler } from '@handlers/post-spam-impact'
 import * as dynamodb from '@services/dynamodb'
@@ -402,6 +404,179 @@ describe('post-spam-impact', () => {
 
       expect(redactEvent).toHaveBeenCalledWith(event)
       expect(log).toHaveBeenCalledWith('Received event', { redacted: true })
+    })
+  })
+
+  describe('createPostSpamImpactHandler with changes', () => {
+    const raise = { kind: 'raiseSensitivity', value: 'high' }
+    const removal = { kind: 'removeTrustedSender', value: 'trusted@friends.example' }
+    const withResult = (target: EmailBatch, score: number, verifiedSenders: string[] = []): EmailBatch => ({
+      ...target,
+      data: { ...target.data, spamResult: { ruleIds: [], score, verifiedSenders } },
+    })
+    // inbox-body has 'free money' in its text, inbox-html is clean, inbox-none is older mail with no
+    // result, spam-html is Spam, and excluded is the Inbox email the request leaves out
+    const scored = [withResult(inboxBody, 4), withResult(inboxHtml, 4), inboxNone, withResult(spamHtml, 4), excluded]
+    const run = async (
+      request: unknown,
+      { blockPhrases = [], trustedSenders = [] }: { blockPhrases?: string[]; trustedSenders?: string[] } = {},
+      clock = fixedClock(),
+    ) => {
+      jest.mocked(dynamodb).getAccountById.mockResolvedValueOnce({
+        ...account,
+        spamFilter: { blockPhrases, sensitivity: 'medium', trustedSenders },
+      })
+      jest.mocked(dynamodb).getAllReceived.mockResolvedValueOnce(scored)
+      const result = await createHandler(clock)({
+        ...event,
+        body: JSON.stringify({ excludeEmailId, ...(request as object) }),
+      })
+      return { body: JSON.parse(result.body), statusCode: result.statusCode }
+    }
+    const readKeys = (): string[] => jest.mocked(s3).getS3ObjectStart.mock.calls.map(([key]) => key)
+
+    test('expect the account not read, and no changes in the response, without changes', async () => {
+      const result = await createHandler(fixedClock())(event)
+
+      expect(dynamodb.getAccountById).not.toHaveBeenCalled()
+      expect(Object.keys(JSON.parse(result.body)).sort()).toEqual(['checked', 'inboxIncomplete', 'phrases'])
+    })
+
+    test('expect one answer per change, in request order, for every kind', async () => {
+      jest.mocked(dynamodb).getAccountById.mockResolvedValueOnce({
+        ...account,
+        spamFilter: { ...account.spamFilter, trustedSenders: ['sender@example.com'] },
+      })
+      jest.mocked(dynamodb).getAllReceived.mockResolvedValueOnce([withResult(inboxBody, 5, ['sender@example.com'])])
+      const result = await createHandler(fixedClock())(changesEventJson as unknown as APIGatewayProxyEventV2)
+
+      expect(JSON.parse(result.body).changes.map(({ inbox, kind }) => [kind, inbox.count])).toEqual([
+        ['raiseSensitivity', 0],
+        ['blockSuspiciousSenders', 0],
+        ['removeTrustedSender', 1],
+      ])
+    })
+
+    test('expect settings checked with no email read when no phrase is saved', async () => {
+      const { body, statusCode } = await run({ changes: [raise], phrases: [] })
+
+      expect(statusCode).toEqual(200)
+      expect(body).toEqual({
+        changes: [
+          {
+            ...raise,
+            checked: 2,
+            inbox: {
+              count: 2,
+              emails: [
+                { from: 'inbox-body@domain.com', id: 'inbox-body', subject: 'Subject inbox-body' },
+                { from: 'inbox-html@domain.com', id: 'inbox-html', subject: 'Subject inbox-html' },
+              ],
+            },
+            unknown: 1,
+          },
+        ],
+        checked: { inbox: { checked: 0, total: 3 }, spam: { checked: 0, total: 1 } },
+        inboxIncomplete: false,
+        phrases: [],
+      })
+      expect(readKeys()).toEqual([])
+    })
+
+    test('expect only the emails whose text decides an answer read when phrases are saved', async () => {
+      const { body } = await run({ changes: [raise], phrases: [] }, { blockPhrases: ['free money'] })
+
+      expect(readKeys()).toEqual([`received/${accountId}/inbox-body`, `received/${accountId}/inbox-html`])
+      expect(body.changes[0]).toEqual(expect.objectContaining({ checked: 2, unknown: 1 }))
+      expect(body.changes[0].inbox.emails.map(({ id }) => id)).toEqual(['inbox-html'])
+      expect(body.checked.inbox).toEqual({ checked: 0, total: 3 })
+    })
+
+    test('expect each email read once when phrases and changes are both checked', async () => {
+      const { body } = await run(
+        { changes: [raise], phrases: ['limited time offer'] },
+        { blockPhrases: ['free money'] },
+      )
+
+      expect(readKeys().sort()).toEqual(
+        ['inbox-body', 'inbox-html', 'inbox-none', 'spam-html'].map((id) => `received/${accountId}/${id}`),
+      )
+      expect(body.phrases).toEqual([
+        expect.objectContaining({ inbox: expect.objectContaining({ count: 1 }), phrase: 'limited time offer' }),
+      ])
+      expect(body.changes[0].inbox.emails.map(({ id }) => id)).toEqual(['inbox-html'])
+      expect(body.checked.inbox).toEqual({ checked: 3, total: 3 })
+    })
+
+    test.each([
+      ['a failed read', 'TimeoutError', 500],
+      ['a missing raw file', 'NoSuchKey', 404],
+    ])('expect %s to be unknown, and the phrase check still complete', async (_, name, code) => {
+      jest.mocked(s3).getS3ObjectStart.mockRejectedValueOnce(s3Error(name, code))
+      const { body } = await run({ changes: [raise], phrases: [] }, { blockPhrases: ['free money'] })
+
+      expect(body.changes[0]).toEqual(
+        expect.objectContaining({ checked: 1, inbox: expect.objectContaining({ count: 1 }), unknown: 2 }),
+      )
+      expect(body.inboxIncomplete).toBe(false)
+      expect(body.checked.inbox).toEqual({ checked: 0, total: 3 })
+    })
+
+    test('expect emails the deadline left unread to be unknown', async () => {
+      const clock = jest
+        .fn()
+        .mockReturnValue(requestedAt + 20_000)
+        .mockReturnValueOnce(requestedAt)
+      const { body } = await run({ changes: [raise], phrases: [] }, { blockPhrases: ['free money'] }, clock)
+
+      expect(readKeys()).toEqual([])
+      expect(body.changes[0]).toEqual(
+        expect.objectContaining({ checked: 0, inbox: { count: 0, emails: [] }, unknown: 3 }),
+      )
+    })
+
+    test('expect NOT_FOUND when the account does not exist', async () => {
+      jest.mocked(dynamodb).getAccountById.mockRejectedValueOnce(new Error('Account not found'))
+      const result = await createHandler(fixedClock())({
+        ...event,
+        body: JSON.stringify({ changes: [raise], phrases: [] }),
+      })
+
+      expect(result).toEqual(status.NOT_FOUND)
+      expect(s3.getS3ObjectStart).not.toHaveBeenCalled()
+    })
+
+    test('expect INTERNAL_SERVER_ERROR when the account cannot be read', async () => {
+      jest
+        .mocked(dynamodb)
+        .getAccountById.mockRejectedValueOnce(Object.assign(new Error('slow'), { name: 'ThrottlingException' }))
+      const result = await createHandler(fixedClock())({
+        ...event,
+        body: JSON.stringify({ changes: [raise], phrases: [] }),
+      })
+
+      expect(result).toEqual(status.INTERNAL_SERVER_ERROR)
+      expect(logError).toHaveBeenCalledWith('Spam impact check failed', { accountId, error: 'ThrottlingException' })
+    })
+
+    test('expect BAD_REQUEST, quoting nothing, for an invalid change', async () => {
+      const changes = [{ kind: 'addTrustedSender', value: 'trusted@friends.example' }]
+      const result = await createHandler(fixedClock())({ ...event, body: JSON.stringify({ changes, phrases: [] }) })
+
+      expect(result.statusCode).toEqual(400)
+      expect(JSON.parse(result.body).message).not.toContain('friends.example')
+      expect(dynamodb.getAccountById).not.toHaveBeenCalled()
+    })
+
+    test('expect counts only in the log', async () => {
+      await run(
+        { changes: [raise, removal], phrases: ['limited time offer'] },
+        { blockPhrases: ['free money'], trustedSenders: ['trusted@friends.example'] },
+      )
+      const logged = JSON.stringify([log, logError, logWarn].map((write) => jest.mocked(write).mock.calls))
+
+      expect(log).toHaveBeenCalledWith('Spam impact check finished', expect.objectContaining({ changeCount: 2 }))
+      expect(logged).not.toMatch(/friends\.example|free money|limited time|raiseSensitivity|inbox-|Subject/)
     })
   })
 

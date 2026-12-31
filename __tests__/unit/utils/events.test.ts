@@ -87,6 +87,36 @@ describe('events', () => {
         expect(formattedAccount.spamFilter).toEqual({ blockPhrases: [], sensitivity: 'medium', trustedSenders: [] })
       })
 
+      it.each([true, false])(
+        'should keep the stored blockSuspiciousSenders when the spamFilter lacks it - %s',
+        (on) => {
+          const formattedAccount = formatAccount(account, { ...account.spamFilter, blockSuspiciousSenders: on })
+
+          expect(formattedAccount.spamFilter).toEqual({ ...account.spamFilter, blockSuspiciousSenders: on })
+        },
+      )
+
+      it('should let an explicit false replace a stored true', () => {
+        const spamFilter: SpamFilter = { ...account.spamFilter, blockSuspiciousSenders: false }
+        const formattedAccount = formatAccount(
+          { ...account, spamFilter },
+          { ...account.spamFilter, blockSuspiciousSenders: true },
+        )
+
+        expect(formattedAccount.spamFilter.blockSuspiciousSenders).toBe(false)
+      })
+
+      it.each([null, 'a string', ['a list']])(
+        'should not let a stored blockSuspiciousSenders turn an invalid spamFilter into an object - %s',
+        (spamFilter) => {
+          const invalidAccount = { ...account, spamFilter } as unknown as Account
+
+          expect(() => formatAccount(invalidAccount, { ...account.spamFilter, blockSuspiciousSenders: true })).toThrow(
+            'spamFilter must be an object',
+          )
+        },
+      )
+
       it.each([null, 'a string', { ...account.spamFilter, sensitivity: 'extreme' }])(
         'should throw error on invalid spamFilter - %s',
         (spamFilter) => {
@@ -146,6 +176,31 @@ describe('events', () => {
 
     describe('formatSpamFilter', () => {
       const spamFilter: SpamFilter = { blockPhrases: [], sensitivity: 'medium', trustedSenders: [] }
+
+      it('should leave blockSuspiciousSenders out when the spamFilter lacks it', () => {
+        expect(JSON.stringify(formatSpamFilter(spamFilter))).toEqual(
+          '{"blockPhrases":[],"sensitivity":"medium","trustedSenders":[]}',
+        )
+      })
+
+      it.each([true, false])('should keep blockSuspiciousSenders - %s', (blockSuspiciousSenders) => {
+        expect(formatSpamFilter({ ...spamFilter, blockSuspiciousSenders })).toEqual({
+          ...spamFilter,
+          blockSuspiciousSenders,
+        })
+      })
+
+      it.each([null, 'true', 1, []])(
+        'should reject a blockSuspiciousSenders that is not a boolean - %p',
+        (blockSuspiciousSenders) => {
+          const invalidSpamFilter = { ...spamFilter, blockSuspiciousSenders } as unknown as SpamFilter
+
+          expect(() => formatSpamFilter(invalidSpamFilter)).toThrow(
+            'spamFilter.blockSuspiciousSenders must be true or false',
+          )
+        },
+      )
+
       const hundredEntries = Array.from({ length: 100 }, (_, index) => `phrase ${index}`)
       const tooManyEntries = [...hundredEntries, 'one more']
 
@@ -461,6 +516,22 @@ describe('events', () => {
           viewed: false,
         })
       })
+
+      it('should keep a valid spamResult', () => {
+        const spamResult = { ruleIds: ['dmarc-fail'], score: 2, verifiedSenders: ['bounce@example.com'] }
+
+        expect(formatEmail({ ...email, spamResult }).spamResult).toEqual(spamResult)
+      })
+
+      it.each([undefined, null, 'spam', { ruleIds: 'x', score: 2, verifiedSenders: [] }])(
+        'should leave out an absent or malformed spamResult - %p',
+        (spamResult) => {
+          const formattedEmail = formatEmail({ ...email, spamResult } as unknown as Email)
+
+          expect(formattedEmail).not.toHaveProperty('spamResult')
+          expect(JSON.stringify(formattedEmail)).toEqual(JSON.stringify(formatEmail(email)))
+        },
+      )
 
       it.each(['inbox', 'spam'])('should keep folder - %s', (folder) => {
         const formattedEmail = formatEmail({ ...email, folder } as Email)

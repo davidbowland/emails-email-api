@@ -45,6 +45,8 @@ export type SpamSensitivity = 'low' | 'medium' | 'high'
 
 export interface SpamFilter {
   blockPhrases: string[]
+  // Sends mail that shows both suspicious-sender signs to Spam. Absent (every account saved before it) means off.
+  blockSuspiciousSenders?: boolean
   sensitivity: SpamSensitivity
   trustedSenders: string[]
 }
@@ -73,6 +75,15 @@ export interface EmailAttachment {
 
 export type EmailFolder = 'inbox' | 'spam'
 
+// Why a message was filed where it was, recorded by emails-inbound-service when it arrived. Nothing the sender writes
+// can set it: only the API-key PUT stores it, and PATCH cannot change it.
+export interface SpamResult {
+  ruleIds: string[] // ids of the content signals that fired, recorded even for trusted mail
+  score: number // their weighted total
+  sesFail?: true // SES failed the message for spam or a virus
+  verifiedSenders: string[] // sender addresses that SPF or DMARC verified; never logged
+}
+
 export interface Email {
   attachments?: EmailAttachment[]
   bcc?: string[]
@@ -81,6 +92,8 @@ export interface Email {
   // Absent on every email stored before the spam filter existed; absent reads as 'inbox'.
   folder?: EmailFolder
   from: string
+  // Absent on every email stored before results were recorded.
+  spamResult?: SpamResult
   subject: string
   timestamp: number
   to: string[]
@@ -154,7 +167,8 @@ export interface EmailOutbound {
 
 // Every kind only ever tightens the filter: a suggestion derived from a hostile email must not be
 // able to loosen it.
-export type SpamSuggestionKind = 'addBlockPhrase' | 'removeTrustedSender' | 'raiseSensitivity'
+export type SpamSuggestionKind =
+  'addBlockPhrase' | 'blockSuspiciousSenders' | 'removeTrustedSender' | 'raiseSensitivity'
 
 // How far a suggestion reaches, mildest first: targeted rarely catches wanted mail, aggressive catches the most.
 export type SpamSuggestionLevel = 'targeted' | 'broader' | 'aggressive'
@@ -165,6 +179,22 @@ export interface SpamSuggestion {
   level: SpamSuggestionLevel
   reason: string
   value: string
+}
+
+// Why the message was where it was, judged by the current settings. Facts only: the UI owns the words.
+// caughtNow: the current settings already send it to Spam. trusted: a trusted sender let it through.
+export type SpamExplanationOutcome = 'belowThreshold' | 'trusted' | 'caughtNow'
+
+export interface SpamExplanation {
+  outcome: SpamExplanationOutcome
+  removalIsEnough?: boolean // only when trusted: whether the filter would catch it with its trusted entries removed
+  sensitivity: SpamSensitivity
+  signals: string[] // SpamResult.ruleIds, after 'ses-fail' when SES failed the message
+}
+
+export interface SpamSuggestionsResponse {
+  explanation?: SpamExplanation // absent when no result was recorded for the email
+  suggestions: SpamSuggestion[]
 }
 
 // Spam impact
@@ -180,9 +210,16 @@ export interface SpamEmailImpactResult {
   matches: boolean[]
 }
 
+// A setting to try on recent Inbox mail. The values are those a suggestion of the same kind carries.
+export type SpamImpactChange =
+  | { kind: 'blockSuspiciousSenders'; value: 'on' }
+  | { kind: 'raiseSensitivity'; value: 'medium' | 'high' }
+  | { kind: 'removeTrustedSender'; value: string }
+
 export interface SpamImpactRequest {
+  changes?: SpamImpactChange[] // 1 to 12, when present
   excludeEmailId?: string // an email to leave out, such as the one just moved to Spam
-  phrases: string[]
+  phrases: string[] // empty only when changes is present
 }
 
 export interface SpamImpactEmail {
@@ -202,12 +239,21 @@ export interface SpamPhraseImpact {
   spam: SpamFolderImpact
 }
 
+// checked + unknown is the number of Inbox emails considered: the newest 100, or fewer when there are fewer.
+export type SpamChangeImpact = SpamImpactChange & {
+  checked: number // emails with an answer
+  inbox: SpamFolderImpact // the emails this change would have sent to Spam
+  unknown: number // emails with no recorded result, or whose text was needed and could not be read
+}
+
 export interface SpamCheckedCount {
   checked: number // emails read successfully in time
   total: number // emails in the folder, not counting excludeEmailId or an email whose raw file is missing
 }
 
 export interface SpamImpactResponse {
+  changes?: SpamChangeImpact[] // one per requested change, same order; absent when none was requested
+  // checked and inboxIncomplete describe the phrase check only.
   checked: { inbox: SpamCheckedCount; spam: SpamCheckedCount }
   // true when a read failed or the deadline cut reads short, so inbox.checked < the smaller of inbox.total and 100.
   // An email whose raw file is missing has nothing to check, so it is left out of total and never sets this.

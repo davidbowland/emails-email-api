@@ -4,16 +4,22 @@ import { join } from 'path'
 
 import vectors from '../spam-body-vectors.json'
 import { ParsedMail } from '@types'
-import { getBodyParts, htmlToText, MAX_SCORED_TEXT_LENGTH } from '@utils/spam-body'
+import { getBodyParts, htmlToText } from '@utils/spam-body'
 
 interface RepeatedText {
   repeatChar: string
   repeatCount: number
 }
 
-// A vector string is either literal or a repeated character, which keeps the 64 KB cases out of the file
-const resolveText = (value: string | RepeatedText | undefined): string | undefined =>
-  typeof value === 'object' ? value.repeatChar.repeat(value.repeatCount) : value
+type VectorText = string | RepeatedText | (string | RepeatedText)[]
+
+// A vector string is literal, repeated text, or a list of both to join, which keeps the 64 KB cases out of the file
+const resolveText = (value: VectorText | undefined): string | undefined =>
+  Array.isArray(value)
+    ? value.map(resolveText).join('')
+    : typeof value === 'object'
+      ? value.repeatChar.repeat(value.repeatCount)
+      : value
 
 describe('spam-body', () => {
   // Two sibling repos keep identical copies of this file and pin the same hash, so every implementation is tested
@@ -22,14 +28,8 @@ describe('spam-body', () => {
     const file = readFileSync(join(__dirname, '../spam-body-vectors.json'))
 
     expect(createHash('sha256').update(file).digest('hex')).toEqual(
-      '5ea7abbe933903fd26c6ff5dbd5052b6810fff7fc56920810f7a9ed83627b179',
+      '701ca653a9cf02268e4f2ad8d5b54b517875bd43e49e3852a2cf23899278e8b1',
     )
-  })
-
-  describe('MAX_SCORED_TEXT_LENGTH', () => {
-    it('should be 64 KB', () => {
-      expect(MAX_SCORED_TEXT_LENGTH).toEqual(65_536)
-    })
   })
 
   describe('getBodyParts', () => {

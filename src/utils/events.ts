@@ -19,6 +19,7 @@ import {
   SpamSensitivity,
   StringObject,
 } from '../types'
+import { parseSpamResult } from './spam-result'
 
 /* Spam filter */
 
@@ -68,12 +69,18 @@ const validateSpamFilterList = (
   return [...list]
 }
 
+const isSpamFilterObject = (spamFilter: unknown): boolean =>
+  typeof spamFilter === 'object' && spamFilter !== null && !Array.isArray(spamFilter)
+
 export const formatSpamFilter = (spamFilter: SpamFilter): SpamFilter => {
-  if (typeof spamFilter !== 'object' || spamFilter === null || Array.isArray(spamFilter)) {
+  if (!isSpamFilterObject(spamFilter)) {
     throw new Error('spamFilter must be an object')
   }
   if (!SPAM_SENSITIVITIES.includes(spamFilter.sensitivity)) {
     throw new Error(`spamFilter.sensitivity must be one of ${SPAM_SENSITIVITIES.join(', ')}`)
+  }
+  if (spamFilter.blockSuspiciousSenders !== undefined && typeof spamFilter.blockSuspiciousSenders !== 'boolean') {
+    throw new Error('spamFilter.blockSuspiciousSenders must be true or false')
   }
 
   return {
@@ -90,6 +97,10 @@ export const formatSpamFilter = (spamFilter: SpamFilter): SpamFilter => {
       (sender) => TRUSTED_SENDER_PATTERN.test(sender),
       'be an email address, an @domain or a domain',
     ),
+    // Left out when absent, so an account that never set it is stored exactly as before.
+    ...(spamFilter.blockSuspiciousSenders === undefined
+      ? {}
+      : { blockSuspiciousSenders: spamFilter.blockSuspiciousSenders }),
   }
 }
 
@@ -100,6 +111,22 @@ export const formatSpamFilter = (spamFilter: SpamFilter): SpamFilter => {
 // patch target, so its spamFilter is always present and is validated as part of the post-patch
 // account. On PUT, put-account.ts reads the stored item and passes its spamFilter through
 // extractAccountFromEvent; the default applies only when nothing is stored.
+//
+// The same goes for blockSuspiciousSenders alone: a spamFilter without it comes from a client that cannot express the
+// choice, so the stored one is kept, and only an explicit false turns it off. PATCH passes no stored spamFilter, so
+// removing the member there does turn it off.
+const resolveSpamFilter = (spamFilter: SpamFilter | undefined, storedSpamFilter: SpamFilter): SpamFilter => {
+  if (spamFilter === undefined) {
+    return storedSpamFilter
+  }
+  const { blockSuspiciousSenders } = storedSpamFilter
+  return isSpamFilterObject(spamFilter) &&
+    spamFilter.blockSuspiciousSenders === undefined &&
+    typeof blockSuspiciousSenders === 'boolean'
+    ? { ...spamFilter, blockSuspiciousSenders }
+    : spamFilter
+}
+
 export const formatAccount = (account: Account, storedSpamFilter: SpamFilter = DEFAULT_SPAM_FILTER): Account => {
   if (!Array.isArray(account.bounceSenders)) {
     throw new Error('bounceSenders must be an array of email addresses or domains')
@@ -124,14 +151,14 @@ export const formatAccount = (account: Account, storedSpamFilter: SpamFilter = D
     // (services/dynamodb.ts) applies on the READ path. The asymmetry is the point. Absent on read
     // means "this account never chose", and the most informative tier is the right welcome. Absent
     // on WRITE means "this client cannot express the choice" -- setAccountById is a PutItemCommand
-    // and put-account.ts never reads the stored item first, so a PUT from a device running a stale
+    // and put-account.ts passes on only the stored spamFilter, so a PUT from a device running a stale
     // precached emails-ui bundle would overwrite a deliberate 'none' with 'sender-and-subject' and
     // start putting mail on that person's lock screen without a word. The quietest tier is the only
     // safe answer to a request that says nothing.
     notificationPreview: NOTIFICATION_PREVIEWS.includes(account.notificationPreview)
       ? account.notificationPreview
       : 'none',
-    spamFilter: formatSpamFilter(account.spamFilter === undefined ? storedSpamFilter : account.spamFilter),
+    spamFilter: formatSpamFilter(resolveSpamFilter(account.spamFilter, storedSpamFilter)),
   }
 }
 
@@ -231,6 +258,12 @@ export const convertOutboundToEmail = (outbound: EmailOutbound): Email => ({
 
 const EMAIL_FOLDERS: EmailFolder[] = ['inbox', 'spam']
 
+// A malformed result is left out rather than refused: a 400 here would lose the mail.
+const formatSpamResult = (email: Email): Pick<Email, 'spamResult'> => {
+  const spamResult = parseSpamResult(email.spamResult)
+  return spamResult === undefined ? {} : { spamResult }
+}
+
 export const formatEmail = (email: Email): Email => {
   if (email.folder !== undefined && !EMAIL_FOLDERS.includes(email.folder)) {
     throw new Error(`folder must be one of ${EMAIL_FOLDERS.join(', ')}, when present`)
@@ -275,6 +308,7 @@ export const formatEmail = (email: Email): Email => {
     cc: email.cc,
     folder: email.folder,
     from: email.from,
+    ...formatSpamResult(email),
     subject: email.subject,
     timestamp: email.timestamp ?? new Date().getTime(),
     to: email.to,

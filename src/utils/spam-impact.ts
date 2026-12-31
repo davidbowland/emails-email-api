@@ -1,10 +1,10 @@
 import {
   EmailBatch,
   EmailFolder,
-  ParsedMail,
   SpamEmailImpactResult,
   SpamFolderCounts,
   SpamFolderImpact,
+  SpamImpactChange,
   SpamImpactCounts,
   SpamImpactEmail,
   SpamImpactRequest,
@@ -12,8 +12,6 @@ import {
 } from '../types'
 import { sanitizeEmailText } from './email-text'
 import { isValidBlockPhrase, SPAM_FILTER_MAX_ENTRIES, SPAM_FILTER_MAX_ENTRY_LENGTH } from './events'
-import { createPhraseMatcher, toWords } from './phrase-matching'
-import { getBodyParts, SUBJECT_MATCH_LENGTH } from './spam-body'
 
 // The newest emails checked in each folder. The 4:1 ratio of these caps sets the read order, so a deadline cuts both
 // folders about equally.
@@ -31,6 +29,8 @@ export const SPAM_IMPACT_EMAILS_SHOWN = 5
 
 const SHOWN_TEXT_LENGTH = 200
 const EXCLUDE_EMAIL_ID_MAX_LENGTH = 256
+// As many as one suggestions response can hold
+const MAX_CHANGES = 12
 const INBOX_PER_SPAM = SPAM_IMPACT_INBOX_LIMIT / SPAM_IMPACT_SPAM_LIMIT
 
 // Emails stored before the spam filter carry no folder; they belong to the Inbox, as in get-all-emails.ts.
@@ -73,17 +73,6 @@ export const selectEmailsToCheck = (
 
 const isString = (value: unknown): value is string => typeof value === 'string'
 
-// The same rule as the inbound filter's classifyEmail: one matcher for the subject and one for each body part, and a
-// phrase matches if any one of them matches, so a phrase never spans two parts. Attachments are never read.
-export const matchesPhrases = (
-  parsed: Pick<ParsedMail, 'subject' | 'text' | 'html'>,
-  phraseWords: string[][],
-): boolean[] => {
-  const subject = isString(parsed.subject) ? parsed.subject.slice(0, SUBJECT_MATCH_LENGTH) : ''
-  const matchers = [subject, ...getBodyParts(parsed as ParsedMail)].map((part) => createPhraseMatcher(toWords(part)))
-  return phraseWords.map((words) => matchers.some((matcher) => matcher(words)))
-}
-
 // Cut by code point, so an emoji or other astral character is never split in half
 const toShownText = (value: unknown): string =>
   isString(value) ? Array.from(sanitizeEmailText(value)).slice(0, SHOWN_TEXT_LENGTH).join('') : ''
@@ -94,13 +83,14 @@ const toImpactEmail = (email: EmailBatch): SpamImpactEmail => ({
   subject: toShownText(email.data.subject),
 })
 
-const toFolderImpact = (results: SpamEmailImpactResult[], phraseIndex: number): SpamFolderImpact => {
-  const matched = results.filter(({ matches }) => matches[phraseIndex])
-  return {
-    count: matched.length,
-    emails: matched.slice(0, SPAM_IMPACT_EMAILS_SHOWN).map(({ email }) => toImpactEmail(email)),
-  }
-}
+// Give it the matching emails newest first, since only the first few are shown.
+export const toFolderImpact = (matched: EmailBatch[]): SpamFolderImpact => ({
+  count: matched.length,
+  emails: matched.slice(0, SPAM_IMPACT_EMAILS_SHOWN).map(toImpactEmail),
+})
+
+const toPhraseImpact = (results: SpamEmailImpactResult[], phraseIndex: number): SpamFolderImpact =>
+  toFolderImpact(results.filter(({ matches }) => matches[phraseIndex]).map(({ email }) => email))
 
 // results holds only the reads that succeeded, so each folder's checked count is its reads attempted minus those
 // that failed or found no raw file. An email whose raw file is missing has nothing to check: it is left out of the
@@ -120,9 +110,9 @@ export const buildImpactResponse = (
     },
     inboxIncomplete: failed.inbox + notAttempted.inbox > 0,
     phrases: phrases.map((phrase, index) => ({
-      inbox: toFolderImpact(inbox, index),
+      inbox: toPhraseImpact(inbox, index),
       phrase,
-      spam: toFolderImpact(spam, index),
+      spam: toPhraseImpact(spam, index),
     })),
   }
 }
@@ -167,13 +157,13 @@ const parseJsonObject = (body: string | undefined): Record<string, unknown> => {
 }
 
 // The per-entry rules a block phrase must pass on account save. Like formatSpamFilter's messages, these never quote
-// an entry.
-const parsePhrases = (phrases: unknown): string[] => {
+// an entry. A request that checks settings may have no phrases.
+const parsePhrases = (phrases: unknown, minEntries: number): string[] => {
   if (!Array.isArray(phrases)) {
     throw new Error('phrases must be an array of strings')
   }
-  if (phrases.length < 1 || phrases.length > SPAM_FILTER_MAX_ENTRIES) {
-    throw new Error(`phrases must have 1 to ${SPAM_FILTER_MAX_ENTRIES} entries`)
+  if (phrases.length < minEntries || phrases.length > SPAM_FILTER_MAX_ENTRIES) {
+    throw new Error(`phrases must have ${minEntries} to ${SPAM_FILTER_MAX_ENTRIES} entries`)
   }
   if (!phrases.every(isString)) {
     throw new Error('phrases must be an array of strings')
@@ -185,6 +175,45 @@ const parsePhrases = (phrases: unknown): string[] => {
     throw new Error('phrases entries must contain at least one letter or number')
   }
   return [...phrases]
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// The messages never quote a kind or a value: a value can be an address.
+const parseChange = (change: unknown): SpamImpactChange => {
+  const { kind, value } = isRecord(change) ? change : {}
+  if (kind === 'raiseSensitivity') {
+    if (value !== 'medium' && value !== 'high') {
+      throw new Error('changes raiseSensitivity value must be medium or high')
+    }
+    return { kind, value }
+  }
+  if (kind === 'blockSuspiciousSenders') {
+    if (value !== 'on') {
+      throw new Error('changes blockSuspiciousSenders value must be on')
+    }
+    return { kind, value }
+  }
+  if (kind === 'removeTrustedSender') {
+    if (!isString(value) || value.length < 1 || value.length > SPAM_FILTER_MAX_ENTRY_LENGTH) {
+      throw new Error(
+        `changes removeTrustedSender value must be a string of 1 to ${SPAM_FILTER_MAX_ENTRY_LENGTH} characters`,
+      )
+    }
+    return { kind, value }
+  }
+  throw new Error('changes kind must be raiseSensitivity, blockSuspiciousSenders or removeTrustedSender')
+}
+
+const parseChanges = (changes: unknown): SpamImpactChange[] | undefined => {
+  if (changes === undefined) {
+    return undefined
+  }
+  if (!Array.isArray(changes) || changes.length < 1 || changes.length > MAX_CHANGES) {
+    throw new Error(`changes must be an array of 1 to ${MAX_CHANGES} entries`)
+  }
+  return changes.map(parseChange)
 }
 
 const parseExcludeEmailId = (excludeEmailId: unknown): { excludeEmailId?: string } => {
@@ -200,8 +229,10 @@ const parseExcludeEmailId = (excludeEmailId: unknown): { excludeEmailId?: string
 // Throws an Error whose message is safe to answer with a 400
 export const parseImpactRequest = (body: string | undefined): SpamImpactRequest => {
   const request = parseJsonObject(body)
+  const changes = parseChanges(request.changes)
   return {
+    ...(changes ? { changes } : {}),
     ...parseExcludeEmailId(request.excludeEmailId),
-    phrases: parsePhrases(request.phrases),
+    phrases: parsePhrases(request.phrases, changes ? 0 : 1),
   }
 }

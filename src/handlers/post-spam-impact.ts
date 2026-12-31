@@ -1,25 +1,30 @@
 import { simpleParser } from 'mailparser'
 
 import { assertRequiredEnv } from '../config'
-import { getAllReceived } from '../services/dynamodb'
+import { getAccountById, getAllReceived } from '../services/dynamodb'
 import { getS3ObjectStart } from '../services/s3'
 import {
   APIGatewayProxyEventV2,
   APIGatewayProxyResultV2,
   EmailBatch,
   SpamEmailImpactResult,
+  SpamFilter,
+  SpamFolderCounts,
   SpamImpactDependencies,
   SpamImpactRequest,
+  SpamImpactResponse,
 } from '../types'
+import { matchesPhrases } from '../utils/email-phrases'
 import { validateUsernameInEvent } from '../utils/events'
 import { log, logError, redactEvent } from '../utils/logging'
 import { toWords } from '../utils/phrase-matching'
+import { buildChangeImpacts, needsText } from '../utils/spam-change-impact'
 import {
   buildImpactResponse,
   countByFolder,
   countFailedReasons,
+  getEmailFolder,
   isMissingObjectError,
-  matchesPhrases,
   parseImpactRequest,
   selectEmailsToCheck,
   SPAM_IMPACT_BYTE_LIMIT,
@@ -31,14 +36,23 @@ import {
 import { isSpamImpactDeadlineError } from '../utils/spam-impact-errors'
 import status from '../utils/status'
 
-assertRequiredEnv('DYNAMODB_RECEIVED_TABLE_NAME', 'EMAIL_BUCKET')
+assertRequiredEnv('DYNAMODB_ACCOUNTS_TABLE_NAME', 'DYNAMODB_RECEIVED_TABLE_NAME', 'EMAIL_BUCKET')
 
 const CHECK_TIMEOUT_RESPONSE = { ...status.SERVICE_UNAVAILABLE, body: JSON.stringify({ code: 'CHECK_TIMEOUT' }) }
 
-// matched: read and matched against every phrase. missing: the raw file does not exist, so there is nothing to check.
+const NO_EMAILS: SpamFolderCounts = { inbox: 0, spam: 0 }
+
+// The phrases to look for in each email read: the request's, and the account's current ones when settings are checked
+interface PhraseWords {
+  current: string[][]
+  requested: string[][]
+}
+
+// matched: read and matched against every requested phrase, and against the current ones as a whole.
+// missing: the raw file does not exist, so there is nothing to check.
 // failed: anything else went wrong; errorName is safe to log (see toLoggableErrorName).
 type ReadOutcome =
-  | { email: EmailBatch; matches: boolean[]; status: 'matched' }
+  | { email: EmailBatch; matches: boolean[]; matchesCurrentPhrase: boolean; status: 'matched' }
   | { email: EmailBatch; status: 'missing' }
   | { email: EmailBatch; errorName: string; status: 'failed' }
 
@@ -61,19 +75,26 @@ const parseRequest = (
   }
 }
 
-// Only the per-phrase booleans are kept; the parsed email is dropped as soon as it has been matched. A missing raw
-// file, a failed read or a failed parse is an outcome, never an exception.
+// One read answers for both sets of phrases. Only the booleans are kept; the parsed email is dropped as soon as it has
+// been matched. A missing raw file, a failed read or a failed parse is an outcome, never an exception.
 const readEmail = async (
   accountId: string,
   email: EmailBatch,
-  phraseWords: string[][],
+  phraseWords: PhraseWords,
   timeLeft: () => number,
   { createAbortSignal }: SpamImpactDependencies,
 ): Promise<ReadOutcome> => {
   try {
     const abortSignal = createAbortSignal(Math.max(0, Math.min(SPAM_IMPACT_READ_TIMEOUT_MS, timeLeft())))
     const raw = await getS3ObjectStart(`received/${accountId}/${email.id}`, SPAM_IMPACT_BYTE_LIMIT, abortSignal)
-    return { email, matches: matchesPhrases(await simpleParser(raw), phraseWords), status: 'matched' }
+    const { current, requested } = phraseWords
+    const matches = matchesPhrases(await simpleParser(raw), [...requested, ...current])
+    return {
+      email,
+      matches: matches.slice(0, requested.length),
+      matchesCurrentPhrase: matches.slice(requested.length).includes(true),
+      status: 'matched',
+    }
   } catch (error: unknown) {
     return isMissingObjectError(error)
       ? { email, status: 'missing' }
@@ -95,6 +116,18 @@ const readInBatches = async (
   return readInBatches(remaining.slice(SPAM_IMPACT_CONCURRENCY), read, isBeforeDeadline, [...attempted, ...outcomes])
 }
 
+// The account's current filter, read only when a request checks settings; undefined when the account does not exist.
+const getSpamFilter = async (accountId: string): Promise<SpamFilter | undefined> => {
+  try {
+    return (await getAccountById(accountId)).spamFilter
+  } catch (error: unknown) {
+    if (error instanceof Error && error.message === 'Account not found') {
+      return undefined
+    }
+    throw error
+  }
+}
+
 const checkImpact = async (
   accountId: string,
   request: SpamImpactRequest,
@@ -105,32 +138,50 @@ const checkImpact = async (
   const deadline = requestedAt + SPAM_IMPACT_DEADLINE_MS
   const timeLeft = (): number => deadline - clock()
   const isBeforeDeadline = (): boolean => timeLeft() > 0
+  const { changes, phrases } = request
+  const spamFilter = changes && (await getSpamFilter(accountId))
+  if (changes && spamFilter === undefined) {
+    return status.NOT_FOUND
+  }
+
   const emails = await getAllReceived(accountId, timeLeft, createAbortSignal)
   const { readOrder, totals } = selectEmailsToCheck(emails, request.excludeEmailId)
 
-  const phraseWords = request.phrases.map(toWords)
+  const inbox = readOrder.filter((email) => getEmailFolder(email) === 'inbox')
+  const phraseWords = { current: (spamFilter?.blockPhrases ?? []).map(toWords), requested: phrases.map(toWords) }
+  // The phrase check reads every email. Without one, only an email whose text decides an answer is read.
+  const hasPhrases = phrases.length > 0
+  const toRead =
+    hasPhrases || !changes || !spamFilter ? readOrder : inbox.filter((email) => needsText(email, changes, spamFilter))
   const { attempted, notAttempted } = await readInBatches(
-    readOrder,
+    toRead,
     (email) => readEmail(accountId, email, phraseWords, timeLeft, dependencies),
     isBeforeDeadline,
   )
-  const results: SpamEmailImpactResult[] = attempted.flatMap((outcome) =>
-    outcome.status === 'matched' ? [{ email: outcome.email, matches: outcome.matches }] : [],
-  )
+  const matched = attempted.flatMap((outcome) => (outcome.status === 'matched' ? [outcome] : []))
+  const results: SpamEmailImpactResult[] = matched.map(({ email, matches }) => ({ email, matches }))
   const failedReads = attempted.flatMap((outcome) => (outcome.status === 'failed' ? [outcome] : []))
   const failed = countByFolder(failedReads.map(({ email }) => email))
   const missing = countByFolder(attempted.filter((outcome) => outcome.status === 'missing').map(({ email }) => email))
   const notAttemptedCounts = countByFolder(notAttempted)
 
-  const response = buildImpactResponse(request.phrases, results, {
-    failed,
-    missing,
-    notAttempted: notAttemptedCounts,
-    totals,
-  })
+  // checked and inboxIncomplete describe the phrase check, so without phrases the reads do not count toward them.
+  const phraseImpact = buildImpactResponse(
+    phrases,
+    hasPhrases ? results : [],
+    hasPhrases
+      ? { failed, missing, notAttempted: notAttemptedCounts, totals }
+      : { failed: NO_EMAILS, missing: NO_EMAILS, notAttempted: NO_EMAILS, totals },
+  )
+  const phraseMatches = new Map(matched.map(({ email, matchesCurrentPhrase }) => [email.id, matchesCurrentPhrase]))
+  const response: SpamImpactResponse = {
+    ...phraseImpact,
+    ...(changes && spamFilter ? { changes: buildChangeImpacts(changes, inbox, spamFilter, phraseMatches) } : {}),
+  }
   // Counts and error names only: never a key, an email id, a subject, a phrase or an error message.
   log('Spam impact check finished', {
     accountId,
+    ...(changes ? { changeCount: changes.length } : {}),
     deadlineReached: notAttempted.length > 0,
     durationMs: clock() - requestedAt,
     failed,
@@ -138,7 +189,7 @@ const checkImpact = async (
     inboxChecked: response.checked.inbox.checked,
     missing,
     notAttempted: notAttemptedCounts,
-    phraseCount: request.phrases.length,
+    phraseCount: phrases.length,
     spamChecked: response.checked.spam.checked,
   })
   return { ...status.OK, body: JSON.stringify(response) }

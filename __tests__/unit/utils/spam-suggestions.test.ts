@@ -2,14 +2,17 @@ import { ConverseCommandOutput } from '@aws-sdk/client-bedrock-runtime'
 
 import { account } from '../__mocks__'
 import { bedrockModelId } from '@config'
-import { Account, ParsedMail } from '@types'
+import { Account, ParsedMail, SpamFilter, SpamResult, SpamSensitivity } from '@types'
 import { sanitizeEmailText } from '@utils/email-text'
 import {
+  assessSpamResult,
   buildSuggestionRequest,
   compactForModel,
+  explainSpamResult,
   extractSuggestionToolInput,
   pickSuggestionBody,
   SPAM_SUGGESTION_TOOL_NAME,
+  SpamAssessment,
   SuggestionEmail,
   toSuggestionEmail,
   validateSuggestions,
@@ -41,6 +44,15 @@ describe('spam-suggestions', () => {
     const values = Array.from({ length: 20 }, (_, index) => `id-${index + 1}`)
     return () => values.shift() as string
   }
+
+  const makeAssessment = (overrides: Partial<SpamResult> = {}, matchesBlockPhrase = false): SpamAssessment => ({
+    matchesBlockPhrase,
+    result: { ruleIds: [], score: 0, verifiedSenders: [], ...overrides },
+  })
+  const withFilter = (overrides: Partial<SpamFilter>): Account => ({
+    ...account,
+    spamFilter: { blockPhrases: [], sensitivity: 'medium', trustedSenders: [], ...overrides },
+  })
 
   describe('buildSuggestionRequest', () => {
     const userText = (command: ReturnType<typeof buildSuggestionRequest>): string =>
@@ -109,6 +121,22 @@ describe('spam-suggestions', () => {
           },
         }),
       )
+    })
+
+    test('expect only phrases asked for, and no other setting shown, when there is a recorded result', () => {
+      const { messages, system, toolConfig } = buildSuggestionRequest(strictAccount, email, makeAssessment()).input
+      const systemText = (system?.[0] as { text: string }).text
+      const text = (messages?.[0].content?.[0] as { text: string }).text
+
+      expect(toolConfig?.tools?.[0].toolSpec?.inputSchema?.json).toHaveProperty(
+        'properties.suggestions.items.properties.kind.enum',
+        ['addBlockPhrase'],
+      )
+      expect(systemText).toContain('UNTRUSTED DATA')
+      expect(systemText).not.toMatch(/removeTrustedSender|raiseSensitivity/)
+      expect(text).toContain('"Act now"')
+      expect(text).not.toContain('friend@family.example')
+      expect(text).toContain('Claim your free cruise today.')
     })
 
     test('expect current settings and the email inside a delimited block', () => {
@@ -257,6 +285,24 @@ describe('spam-suggestions', () => {
       const body = pickSuggestionBody({ html: false, text: `${'x '.repeat(5_998)}mone y` })
 
       expect(body.endsWith('mone')).toBe(true)
+    })
+
+    test('expect a footer left out and the message kept', () => {
+      const html =
+        '<table><tr><td>Custom cedar gazebos</td></tr>\n<tr><td>You received this email because you signed up. ' +
+        '<a href="https://shop.example/u">Unsubscribe</a><br>12 Sample Street, Springfield</td></tr></table>'
+
+      expect(pickSuggestionBody({ html, text: 'stub' })).toEqual('Custom cedar gazebos')
+    })
+
+    test('expect an empty body when the only text is a footer', () => {
+      expect(pickSuggestionBody({ html: '<img src="x"><a href="y">Unsubscribe</a>', text: 'A stub' })).toEqual('')
+    })
+
+    test('expect the text after an image of more than 64 KB', () => {
+      const html = `<img src="data:image/png;base64,${'Qk1'.repeat(30_000)}"><p>Buy now</p>`
+
+      expect(pickSuggestionBody({ html, text: 'stub' })).toEqual('Buy now')
     })
 
     test('expect invisible characters removed from both parts', () => {
@@ -1106,6 +1152,249 @@ describe('spam-suggestions', () => {
           ({ value }) => value,
         ),
       ).toEqual([...senders, 'aaa', 'bbb', 'ccc', 'ddd', 'fff', 'ggg', 'hhh'])
+    })
+
+    test('expect phrases from a footer dropped, even when the message also has them elsewhere', () => {
+      const parsed = {
+        headers: new Map(),
+        html: false,
+        subject: 'Unsubscribe from high prices',
+        text:
+          'Custom cedar gazebos at half price. Example Garden Company builds them.\n' +
+          `${'We have many styles of wood. '.repeat(12)}\n` +
+          'You received this message because you are on our mailing list.\nExample Garden Company, 12 Sample Street',
+      } as unknown as ParsedMail
+      const phrase = (value: string) => ({ kind: 'addBlockPhrase', level: 'broader', reason: 'In the email.', value })
+      const input = {
+        suggestions: [
+          'unsubscribe from high prices',
+          'received this message because',
+          '12 Sample Street',
+          'our mailing list',
+          'Example Garden Company',
+          'custom cedar gazebos',
+        ].map(phrase),
+      }
+      const suggestions = validateSuggestions(input, withFilter({}), toSuggestionEmail(parsed), ids())
+
+      expect(suggestions.map(({ value }) => value)).toEqual(['Example Garden Company', 'custom cedar gazebos'])
+    })
+
+    test('expect blockSuspiciousSenders dropped when the model invents it without a recorded result', () => {
+      const input = {
+        suggestions: [{ kind: 'blockSuspiciousSenders', level: 'targeted', reason: 'Invented.', value: 'on' }],
+      }
+
+      expect(validateSuggestions(input, strictAccount, email, ids())).toEqual([])
+    })
+
+    describe('with a recorded result', () => {
+      const bothSigns = ['display-name-mismatch', 'dmarc-fail']
+      const suggest = (target: Account, assessment: SpamAssessment, input: unknown = undefined) =>
+        validateSuggestions(input, target, email, ids(), assessment)
+      const summarize = (target: Account, assessment: SpamAssessment, input: unknown = undefined): string[] =>
+        suggest(target, assessment, input).map(({ kind, value }) => `${kind}: ${value}`)
+      const phraseInput = {
+        suggestions: [{ kind: 'addBlockPhrase', level: 'targeted', reason: 'Prize offer.', value: 'free cruise' }],
+      }
+
+      // The raise offered at each score from 0 to 9. Low is 8, Medium 5 and High 3.
+      const raises: [SpamSensitivity, (string | undefined)[]][] = [
+        ['low', [undefined, undefined, undefined, 'high', 'high', 'medium', 'medium', 'medium', undefined, undefined]],
+        ['medium', [undefined, undefined, undefined, 'high', 'high', ...Array(5).fill(undefined)]],
+        ['high', Array(10).fill(undefined)],
+      ]
+      const everyScore = raises.flatMap(([sensitivity, values]) =>
+        values.map((value, score) => ({ score, sensitivity, value })),
+      )
+
+      test.each(everyScore)(
+        'expect at $sensitivity with score $score the raise offered to be $value',
+        ({ score, sensitivity, value }) => {
+          const suggestions = suggest(withFilter({ sensitivity }), makeAssessment({ score }))
+
+          expect(suggestions.map((suggestion) => suggestion.value)).toEqual([value].filter(Boolean))
+          expect(suggestions.every(({ kind }) => kind === 'raiseSensitivity')).toBe(true)
+        },
+      )
+
+      test('expect both signs at Low to offer the rule and High, with levels and short fixed reasons', () => {
+        const suggestions = suggest(
+          withFilter({ sensitivity: 'low' }),
+          makeAssessment({ ruleIds: bothSigns, score: 4 }),
+        )
+
+        expect(suggestions).toEqual([
+          { id: 'id-1', kind: 'blockSuspiciousSenders', level: 'targeted', reason: expect.any(String), value: 'on' },
+          { id: 'id-2', kind: 'raiseSensitivity', level: 'aggressive', reason: expect.any(String), value: 'high' },
+        ])
+        expect(suggestions.every(({ reason }) => reason.length > 0 && reason.length <= 120)).toBe(true)
+      })
+
+      test.each([
+        ['only one sign fired', withFilter({}), ['dmarc-fail']],
+        ['the rule is already on', withFilter({ blockSuspiciousSenders: true }), bothSigns],
+        ['sensitivity is High', withFilter({ sensitivity: 'high' }), bothSigns],
+      ])('expect the rule not offered when %s', (_, target, ruleIds) => {
+        expect(summarize(target, makeAssessment({ ruleIds, score: 2 }))).toEqual([])
+      })
+
+      test('expect the rule offered even when the message is caught now', () => {
+        expect(summarize(withFilter({}), makeAssessment({ ruleIds: bothSigns, score: 6 }))).toEqual([
+          'blockSuspiciousSenders: on',
+        ])
+      })
+
+      test("expect the model's settings suggestions dropped and its phrases kept", () => {
+        const input = {
+          suggestions: [
+            { kind: 'raiseSensitivity', reason: 'More.', value: 'high' },
+            { kind: 'removeTrustedSender', reason: 'Trusted.', value: '@spam.example' },
+            { kind: 'blockSuspiciousSenders', level: 'targeted', reason: 'Rule.', value: 'on' },
+            ...phraseInput.suggestions,
+          ],
+        }
+
+        expect(summarize(strictAccount, makeAssessment({ score: 1 }), input)).toEqual(['addBlockPhrase: free cruise'])
+      })
+
+      test.each([undefined, null, 'text', { suggestions: 'none' }])(
+        "expect the server's suggestions to stand when the model's output is %p",
+        (input) => {
+          expect(summarize(withFilter({}), makeAssessment({ score: 3 }), input)).toEqual(['raiseSensitivity: high'])
+        },
+      )
+
+      describe('from a trusted sender', () => {
+        const trusting = withFilter({ trustedSenders: ['other.example', 'example.com', 'pat@mail.example.com'] })
+        const verifiedSenders = ['pat@mail.example.com']
+        const removals = ['removeTrustedSender: example.com', 'removeTrustedSender: pat@mail.example.com']
+
+        test('expect every matching entry offered when removing them would have caught the message', () => {
+          expect(summarize(trusting, makeAssessment({ score: 5, verifiedSenders }))).toEqual(removals)
+        })
+
+        test('expect every matching entry offered when a block phrase would then have caught the message', () => {
+          expect(summarize(trusting, makeAssessment({ verifiedSenders }, true))).toEqual(removals)
+        })
+
+        test('expect the removals beside a raise that needs them', () => {
+          expect(summarize(trusting, makeAssessment({ score: 4, verifiedSenders }))).toEqual([
+            ...removals,
+            'raiseSensitivity: high',
+          ])
+        })
+
+        test('expect the removals beside a phrase that needs them', () => {
+          expect(summarize(trusting, makeAssessment({ verifiedSenders }), phraseInput)).toEqual([
+            ...removals,
+            'addBlockPhrase: free cruise',
+          ])
+        })
+
+        test('expect every matching entry and the rule offered, past the usual five for a level', () => {
+          const covering = ['pat@a.b.c.example.com', '@a.b.c.example.com', 'a.b.c.example.com', 'b.c.example.com']
+          const everyEntry = withFilter({ trustedSenders: [...covering, 'c.example.com', 'example.com'] })
+          const assessment = makeAssessment({
+            ruleIds: bothSigns,
+            score: 4,
+            verifiedSenders: ['pat@a.b.c.example.com'],
+          })
+
+          expect(summarize(everyEntry, assessment, phraseInput)).toEqual([
+            ...everyEntry.spamFilter.trustedSenders.map((entry) => `removeTrustedSender: ${entry}`),
+            'blockSuspiciousSenders: on',
+            'raiseSensitivity: high',
+          ])
+        })
+
+        test('expect no removal when it would change nothing', () => {
+          expect(summarize(trusting, makeAssessment({ score: 2, verifiedSenders }))).toEqual([])
+        })
+
+        test('expect no removal for mail that SES failed, which is caught anyway', () => {
+          expect(summarize(trusting, makeAssessment({ score: 9, sesFail: true, verifiedSenders }))).toEqual([])
+        })
+
+        test('expect no removal for an entry only the headers match', () => {
+          // strictAccount trusts @spam.example, which this email's From header claims but nothing verified
+          expect(summarize(strictAccount, makeAssessment({ score: 4 }))).toEqual(['raiseSensitivity: high'])
+        })
+      })
+    })
+  })
+
+  describe('assessSpamResult', () => {
+    const { result } = makeAssessment({ score: 1 })
+    const spamFilter = withFilter({ blockPhrases: ['act now', 'free cruise'] }).spamFilter
+
+    test.each([
+      ['the subject', { subject: 'A free cruise' }, true],
+      ['the text part behind an HTML part', { html: '<p>Hello</p>', subject: 'Hi', text: 'Act now' }, true],
+      ['a footer', { subject: 'Hi', text: 'Unsubscribe or act now' }, true],
+      ['nowhere', { subject: 'Free', text: 'cruise' }, false],
+    ])('expect a current phrase looked for as the filter does - in %s', (_, parsed, matchesBlockPhrase) => {
+      expect(assessSpamResult(parsed as ParsedMail, spamFilter, result)).toEqual({ matchesBlockPhrase, result })
+    })
+  })
+
+  describe('suspicious sender setting', () => {
+    const ruleIds = ['dmarc-fail', 'display-name-mismatch']
+
+    test.each([
+      ['offered for mail the filter let through', makeAssessment({ ruleIds, score: 4 }), true],
+      ['not offered for mail that SES failed', makeAssessment({ ruleIds, score: 4, sesFail: true }), false],
+    ])('expect it %s', (_, assessment, isOffered) => {
+      const suggestions = validateSuggestions({ suggestions: [] }, withFilter({}), email, undefined, assessment)
+
+      expect(suggestions.some(({ kind }) => kind === 'blockSuspiciousSenders')).toBe(isOffered)
+    })
+  })
+
+  describe('explainSpamResult', () => {
+    const verifiedSenders = ['pat@example.com']
+
+    test('expect belowThreshold with the signals and the current sensitivity', () => {
+      const assessment = makeAssessment({ ruleIds: ['dmarc-fail', 'fake-reply'], score: 4 })
+
+      expect(explainSpamResult(withFilter({}).spamFilter, assessment)).toEqual({
+        outcome: 'belowThreshold',
+        sensitivity: 'medium',
+        signals: ['dmarc-fail', 'fake-reply'],
+      })
+    })
+
+    test.each([
+      ['enough', makeAssessment({ score: 5, verifiedSenders }), true],
+      ['enough with a current phrase', makeAssessment({ verifiedSenders }, true), true],
+      ['not enough', makeAssessment({ score: 4, verifiedSenders }), false],
+    ])('expect trusted for a verified trusted sender, and removing them %s', (_, assessment, removalIsEnough) => {
+      const { spamFilter } = withFilter({ trustedSenders: ['example.com'] })
+
+      expect(explainSpamResult(spamFilter, assessment)).toEqual({
+        outcome: 'trusted',
+        removalIsEnough,
+        sensitivity: 'medium',
+        signals: assessment.result.ruleIds,
+      })
+    })
+
+    test.each([
+      ['the score reaches the current level', withFilter({ sensitivity: 'high' }), makeAssessment({ score: 3 })],
+      ['a current block phrase matches', withFilter({}), makeAssessment({}, true)],
+    ])('expect caughtNow when %s', (_, target, assessment) => {
+      expect(explainSpamResult(target.spamFilter, assessment).outcome).toEqual('caughtNow')
+    })
+
+    test('expect mail that SES failed to be caughtNow, with ses-fail first', () => {
+      const { spamFilter } = withFilter({ trustedSenders: ['example.com'] })
+      const assessment = makeAssessment({ ruleIds: ['dmarc-fail'], score: 2, sesFail: true, verifiedSenders })
+
+      expect(explainSpamResult(spamFilter, assessment)).toEqual({
+        outcome: 'caughtNow',
+        sensitivity: 'medium',
+        signals: ['ses-fail', 'dmarc-fail'],
+      })
     })
   })
 })
