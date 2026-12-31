@@ -1338,6 +1338,19 @@ describe('spam-suggestions', () => {
     })
   })
 
+  describe('suspicious sender setting', () => {
+    const ruleIds = ['dmarc-fail', 'display-name-mismatch']
+
+    test.each([
+      ['offered for mail the filter let through', makeAssessment({ ruleIds, score: 4 }), true],
+      ['not offered for mail that SES failed', makeAssessment({ ruleIds, score: 4, sesFail: true }), false],
+    ])('expect it %s', (_, assessment, isOffered) => {
+      const suggestions = validateSuggestions({ suggestions: [] }, withFilter({}), email, undefined, assessment)
+
+      expect(suggestions.some(({ kind }) => kind === 'blockSuspiciousSenders')).toBe(isOffered)
+    })
+  })
+
   describe('explainSpamResult', () => {
     const verifiedSenders = ['pat@example.com']
 

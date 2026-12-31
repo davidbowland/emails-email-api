@@ -31,7 +31,8 @@ import {
 export interface SuggestionEmail {
   from: string
   replyTo: string
-  // Bare addresses from the From header and the Return-Path header, which G4 ties removeTrustedSender to.
+  // Bare addresses from the From and Return-Path headers. G4 ties removeTrustedSender to these only when there is no
+  // recorded result.
   senderAddresses: string[]
   // The body and subject before sanitizing, compacting or the model's cut, capped only as the inbound filter caps
   // them (SUBJECT_MATCH_LENGTH, MAX_SCORED_TEXT_LENGTH). validateSuggestions requires a phrase to match both these and
@@ -101,7 +102,8 @@ const MAX_TOKENS = 1536
 // Only kinds that tighten the filter exist. A suggestion is derived from a hostile email, so nothing
 // it produces may loosen the filter: adding a trusted sender, removing a block phrase or lowering
 // sensitivity is not a kind the tool offers, and validateSuggestions drops it if the model sends it.
-const SUGGESTION_KINDS: SpamSuggestionKind[] = ['addBlockPhrase', 'removeTrustedSender', 'raiseSensitivity']
+// These are the kinds the model may use without a recorded result; blockSuspiciousSenders is only ever the server's.
+const MODEL_KINDS_WITHOUT_RESULT: SpamSuggestionKind[] = ['addBlockPhrase', 'removeTrustedSender', 'raiseSensitivity']
 // With a recorded result the server decides every other kind, so the model is asked for phrases only.
 const PHRASE_KINDS: SpamSuggestionKind[] = ['addBlockPhrase']
 const SENSITIVITY_ORDER: SpamSensitivity[] = ['low', 'medium', 'high']
@@ -109,7 +111,7 @@ const SENSITIVITY_LABELS: Record<SpamSensitivity, string> = { high: 'High', low:
 // Mildest first; also the order of the response.
 const SUGGESTION_LEVELS: SpamSuggestionLevel[] = ['targeted', 'broader', 'aggressive']
 // The server, not the model, sets the level of the kinds that are not phrases. Removing a trusted sender only
-// affects this exact sender. Raising sensitivity affects all mail, the more so the higher it goes.
+// affects mail that entry covers. Raising sensitivity affects all mail, the more so the higher it goes.
 const SENSITIVITY_LEVELS = new Map<string, SpamSuggestionLevel>([
   ['medium', 'broader'],
   ['high', 'aggressive'],
@@ -336,7 +338,7 @@ const buildToolSchema = (kinds: SpamSuggestionKind[], valueDescription: string) 
 })
 
 const SUGGESTION_TOOL_SCHEMA = buildToolSchema(
-  SUGGESTION_KINDS,
+  MODEL_KINDS_WITHOUT_RESULT,
   'addBlockPhrase: the phrase. removeTrustedSender: the existing entry, exactly as listed. ' +
     'raiseSensitivity: "medium" or "high".',
 )
@@ -578,7 +580,7 @@ const resolveCandidate = (
     if (phraseWords.length === 1 && EVERYDAY_WORDS.has(phraseWords[0])) {
       return undefined
     }
-    // AC-006: footer wording is in wanted mail too, wherever in this message the phrase came from.
+    // Footer wording is in wanted mail too, wherever in this message the phrase came from.
     if (mentionsBulkFooter(candidate.value)) {
       return undefined
     }
@@ -648,9 +650,12 @@ const getServerCandidates = (spamFilter: SpamFilter, assessment: SpamAssessment)
     : SENSITIVITY_ORDER.slice(SENSITIVITY_ORDER.indexOf(spamFilter.sensitivity) + 1).find(
         (sensitivity) => SENSITIVITY_THRESHOLDS[sensitivity] <= result.score,
       )
-  // At High the pair's own points already reach the threshold, so the rule could never change anything.
+  // The rule could never change anything for mail that SES failed, or at High, where the pair's own points already reach
+  // the threshold.
   const hasSuspiciousSender =
-    spamFilter.sensitivity !== 'high' && SUSPICIOUS_SENDER_SIGNS.every((id) => result.ruleIds.includes(id))
+    !result.sesFail &&
+    spamFilter.sensitivity !== 'high' &&
+    SUSPICIOUS_SENDER_SIGNS.every((id) => result.ruleIds.includes(id))
   return [
     ...removals.map((entry) => toServerCandidate('removeTrustedSender', 'targeted', entry)),
     ...(hasSuspiciousSender ? [toServerCandidate('blockSuspiciousSenders', 'targeted', 'on')] : []),
@@ -658,7 +663,7 @@ const getServerCandidates = (spamFilter: SpamFilter, assessment: SpamAssessment)
   ]
 }
 
-// AC-005: removing a trusted sender is only worth offering when it would have caught the message, or beside another
+// Removing a trusted sender is only worth offering when it would have caught the message, or beside another
 // change that needs it.
 const dropPointlessRemovals = (
   candidates: Candidate[],
@@ -691,7 +696,7 @@ export const validateSuggestions = (
     subject: matchesBoth(fields.rawSubject, fields.subject),
   }
 
-  const modelKinds = assessment ? PHRASE_KINDS : SUGGESTION_KINDS
+  const modelKinds = assessment ? PHRASE_KINDS : MODEL_KINDS_WITHOUT_RESULT
   const candidates = [
     ...(assessment ? getServerCandidates(account.spamFilter, assessment) : []),
     ...rawSuggestions

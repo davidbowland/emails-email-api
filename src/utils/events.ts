@@ -151,7 +151,7 @@ export const formatAccount = (account: Account, storedSpamFilter: SpamFilter = D
     // (services/dynamodb.ts) applies on the READ path. The asymmetry is the point. Absent on read
     // means "this account never chose", and the most informative tier is the right welcome. Absent
     // on WRITE means "this client cannot express the choice" -- setAccountById is a PutItemCommand
-    // and put-account.ts never reads the stored item first, so a PUT from a device running a stale
+    // and put-account.ts passes on only the stored spamFilter, so a PUT from a device running a stale
     // precached emails-ui bundle would overwrite a deliberate 'none' with 'sender-and-subject' and
     // start putting mail on that person's lock screen without a word. The quietest tier is the only
     // safe answer to a request that says nothing.

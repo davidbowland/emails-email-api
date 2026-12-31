@@ -78,8 +78,8 @@ const findFrom = (pattern: RegExp, text: string, from: number): number =>
 
 // Runs before the 64 KB cut, so an inlined image cannot use up the text that is read. A long tag keeps only its name,
 // so a long <style ...> still hides its block, but a longer name such as <style-x ...> is not kept, since it hides
-// nothing. A tag that never closes loses the rest, as in a browser. Other HTML is unchanged. Scans stop at the next tag
-// or once enough is kept, so time is linear and no more than needed is read. No regex runs across the markup itself:
+// nothing. A long tag with no < or > after it loses the rest. Other HTML is unchanged. Scans stop at the next tag
+// or once enough is kept, so time is linear and no more than needed is read. No single match spans the markup itself:
 // one that did would overflow the stack on an image of a few megabytes.
 const dropLongMarkup = (html: string): string => {
   const kept: string[] = []

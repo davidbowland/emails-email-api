@@ -250,7 +250,7 @@ describe('post-spam-suggestions with raw messages', () => {
       ).replace('offers@shop.example', 'trusted@example.org')
       const spamFilter = { trustedSenders: ['trusted@example.org'] }
 
-      test('expect the reason and the settings to follow only the recorded result', async () => {
+      test('expect the explanation and the settings to follow only the recorded result', async () => {
         const { body } = await run({ raw: forged, result: spamResult, spamFilter })
 
         expect(body.explanation).toEqual({
@@ -261,7 +261,7 @@ describe('post-spam-suggestions with raw messages', () => {
         expect(summarize(body)).toEqual(['blockSuspiciousSenders: on', 'raiseSensitivity: high'])
       })
 
-      test('expect no reason when nothing was recorded', async () => {
+      test('expect no explanation when nothing was recorded', async () => {
         const { body } = await run({ raw: forged, result: undefined, spamFilter })
 
         expect(body).not.toHaveProperty('explanation')
@@ -279,7 +279,7 @@ describe('post-spam-suggestions with raw messages', () => {
         [log, logError, logWarn].map((write) => jest.mocked(write).mock.calls),
       ).toLowerCase()
 
-      expect(log).toHaveBeenCalledWith('Spam suggestions generated', expect.objectContaining({ count: 2 }))
+      expect(log).toHaveBeenCalledWith('Spam suggestions generated', expect.objectContaining({ count: 1 }))
       expect(logged).not.toMatch(/gazebo|act now|garden|shop\.example|mailer\.example|bounce@|another@domain/)
     })
   })

@@ -414,7 +414,8 @@ describe('post-spam-impact', () => {
       ...target,
       data: { ...target.data, spamResult: { ruleIds: [], score, verifiedSenders } },
     })
-    // inbox-body has 'free money' in its text, inbox-html is clean, inbox-none is older mail and the rest is Spam
+    // inbox-body has 'free money' in its text, inbox-html is clean, inbox-none is older mail with no
+    // result, spam-html is Spam, and excluded is the Inbox email the request leaves out
     const scored = [withResult(inboxBody, 4), withResult(inboxHtml, 4), inboxNone, withResult(spamHtml, 4), excluded]
     const run = async (
       request: unknown,

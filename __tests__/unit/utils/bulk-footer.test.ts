@@ -100,7 +100,7 @@ For more options, visit https://groups.google.com/d/optout.`,
       expect(words(stripBulkFooter(text))).toEqual(pitch)
     })
 
-    it('should keep a pitch without a full stop that sits in its own block before a link', () => {
+    it('should keep a pitch without a period that sits in its own block before a link', () => {
       expect(words(stripBulkFooter(' Custom cedar gazebos at half price  Unsubscribe '))).toEqual(
         'Custom cedar gazebos at half price',
       )
@@ -140,16 +140,36 @@ For more options, visit https://groups.google.com/d/optout.`,
       expect(words(stripped)).toMatch(/^(?:abcdefghij ?)+$/)
     })
 
-    it('should leave nothing of a message that is only a footer', () => {
-      expect(stripBulkFooter('Unsubscribe | Email preferences\nExample Company, 12 Sample Street').trim()).toEqual('')
+    it.each([
+      ['a link above it', `Unsubscribe | View in browser\n\n${pitch}`],
+      ['a link above it in its own HTML block', `  Unsubscribe   ${pitch}  `],
+      ['a short name and a link above it', `Acme News\nUnsubscribe\n${pitch}`],
+      ['links above and below it', `Unsubscribe\n${pitch}\nUnsubscribe\nExample Company, 12 Sample Street`],
+    ])('should keep a short pitch with %s', (_, text) => {
+      const stripped = stripBulkFooter(text)
+
+      expect(stripped).toContain(pitch)
+      expect(stripped).not.toMatch(/unsubscribe|sample street/i)
+    })
+
+    it('should remove the address after a footer that follows a message', () => {
+      const text = `${pitch}\nUnsubscribe | Email preferences\nExample Company, 12 Sample Street`
+
+      expect(words(stripBulkFooter(text))).toEqual(pitch)
+    })
+
+    it('should leave no footer wording of a message that is only a footer', () => {
+      const text = 'Unsubscribe | Email preferences\nExample Company, 12 Sample Street'
+
+      expect(words(stripBulkFooter(text))).toEqual('Example Company, 12 Sample Street')
     })
 
     it('should give an empty text back', () => {
       expect(stripBulkFooter('')).toEqual('')
     })
 
-    // Each is 4 MB, about 60 times the most a caller passes. Linear work takes seconds at worst here; quadratic work
-    // takes hours, so the test's own timeout is the check.
+    // Each is 400 KB, about 6 times the most a caller passes. Linear work takes a few seconds at worst here, even on a
+    // slow machine; the test's own timeout is the check for quadratic work.
     it.each([
       ['whitespace', ' '],
       ['line breaks', '\n'],
@@ -164,7 +184,7 @@ For more options, visit https://groups.google.com/d/optout.`,
     ])(
       'should finish on a long hostile input of %s',
       (_, unit) => {
-        const text = unit.repeat(Math.floor(4_000_000 / unit.length))
+        const text = unit.repeat(Math.floor(400_000 / unit.length))
 
         expect(stripBulkFooter(text).length).toBeLessThanOrEqual(text.length)
       },

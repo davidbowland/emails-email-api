@@ -64,6 +64,9 @@ const WEAK_PATTERNS = [
 
 // How much text near a strong match is footer too: between two of them, and after the last (an address, a company name)
 const MAX_FOOTER_GAP = 300
+// A footer follows a message. With less text than this kept before it, a strong match is a link at the top, and what
+// follows it may be the message itself.
+const MIN_MESSAGE_LENGTH = 20
 // A sentence longer than this on either side of a match is cut at the nearest word
 const MAX_SENTENCE_REACH = 300
 const MAX_WORD_REACH = 100
@@ -77,6 +80,11 @@ const WHITESPACE = /\s/u
 interface Range {
   end: number
   start: number
+}
+
+interface FooterRange extends Range {
+  // Where the footer text around the match ends, when the match is in a footer and not at the top
+  footerEnd: number
 }
 
 const findRanges = (patterns: RegExp[], text: string): Range[] =>
@@ -117,30 +125,35 @@ const toSentence = (text: string, { end, start }: Range): Range => ({
   start: sentenceStart(text, start),
 })
 
-// A strong match also covers the gap to the next one when it is short; the last one covers what follows it.
-const toFooterRange = (text: string, range: Range, next: Range | undefined): Range => {
-  const sentence = toSentence(text, range)
+// In a footer, a strong match also covers the gap to the next one when it is short; the last one covers what follows it.
+const getFooterEnd = (text: string, { end }: Range, next: Range | undefined): number => {
   if (next === undefined) {
-    return { ...sentence, end: Math.max(sentence.end, endOfWord(text, range.end + MAX_FOOTER_GAP)) }
+    return endOfWord(text, end + MAX_FOOTER_GAP)
   }
-  return next.start - range.end <= MAX_FOOTER_GAP ? { ...sentence, end: Math.max(sentence.end, next.start) } : sentence
+  return next.start - end <= MAX_FOOTER_GAP ? next.start : end
 }
 
 // Removes bulk-mail footer text. Give it text that still has its line breaks. Each removed part leaves a line break, so
 // the words on either side do not run together.
 export const stripBulkFooter = (text: string): string => {
   const strong = findRanges(STRONG_PATTERNS, text)
-  const ranges = [
-    ...strong.map((range, index) => toFooterRange(text, range, strong[index + 1])),
-    ...findRanges(WEAK_PATTERNS, text).map((range) => toSentence(text, range)),
+  const ranges: FooterRange[] = [
+    ...strong.map((range, index) => ({
+      ...toSentence(text, range),
+      footerEnd: getFooterEnd(text, range, strong[index + 1]),
+    })),
+    ...findRanges(WEAK_PATTERNS, text).map((range) => ({ ...toSentence(text, range), footerEnd: range.end })),
   ].sort((a, b) => a.start - b.start)
   const kept: string[] = []
+  let keptLength = 0
   let position = 0
-  for (const { end, start } of ranges) {
+  for (const { end, footerEnd, start } of ranges) {
     if (start > position) {
-      kept.push(text.slice(position, start))
+      const piece = text.slice(position, start)
+      kept.push(piece)
+      keptLength += piece.trim().length
     }
-    position = Math.max(position, end)
+    position = Math.max(position, end, keptLength >= MIN_MESSAGE_LENGTH ? footerEnd : 0)
   }
   return [...kept, text.slice(position)].join('\n')
 }
