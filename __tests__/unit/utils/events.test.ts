@@ -534,10 +534,16 @@ describe('events', () => {
         expect(() => formatEmail(invalidEmail)).toThrow()
       })
 
-      it('should throw error on invalid attachment size', () => {
-        const invalidEmail = { ...email, attachments: [{ ...attachment, size: undefined }] } as unknown as Email
+      it('should accept a zero-byte attachment', () => {
+        const formattedEmail = formatEmail({ ...email, attachments: [{ ...attachment, size: 0 }] })
 
-        expect(() => formatEmail(invalidEmail)).toThrow()
+        expect(formattedEmail.attachments).toEqual([{ ...attachment, size: 0 }])
+      })
+
+      it.each([undefined, null, '', 'large'])('should throw error on invalid attachment size - %s', (size) => {
+        const invalidEmail = { ...email, attachments: [{ ...attachment, size }] } as unknown as Email
+
+        expect(() => formatEmail(invalidEmail)).toThrow('size')
       })
 
       it('should throw error on invalid attachment type', () => {

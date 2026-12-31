@@ -76,11 +76,17 @@ In extreme cases, lambdas can be built and deployed locally with:
 npm run deploy
 ```
 
-Deploy this API before `emails-inbound-service`, and `emails-inbound-service` before `emails-ui`: the inbound service stores each email's `folder` and reads the account's `spamFilter` through this API, and the UI calls the folder and spam filter routes below.
+Deploy this API before `emails-inbound-service`, and `emails-inbound-service` before `emails-ui`: the inbound service stores each email's `folder` and reads the account's `spamFilter` through this API, and the UI calls the folder and spam filter routes below. The inbound service also stores attachments under the ids described in [Received attachment ids](#received-attachment-ids), and one with a replaced id cannot be downloaded until this API is live.
 
 ## Infrastructure
 
 Infrastructure specific to this API lives in this repo's `template.yaml`. Infrastructure shared across the `emails` project (Cognito, IAM, DNS) lives in the separate `emails-infrastructure` repo.
+
+### Received attachment ids
+
+A received attachment's id is a segment of both its S3 key and its download URL. It is the `Content-ID`, except that a missing or blank one becomes the checksum, and one that contains `/` or `%`, is `.` or `..`, or is longer than 255 bytes, becomes its SHA-256 in hex. The rule is `getAttachmentId` in `src/utils/attachments.ts`, and `emails-inbound-service` has its own copy, which names the S3 objects. Both repos hold the same `__tests__/unit/attachment-id-vectors.json`, and each repo's tests check its hash. Change both copies of the code, the vectors and both hashes together.
+
+Mail stored before this rule keeps the raw `Content-ID` in its record and S3 key, so the download route looks up the stored id that matches the requested one.
 
 ### Spam folder and spam filter
 
